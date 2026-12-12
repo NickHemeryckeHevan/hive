@@ -1,0 +1,263 @@
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use hive_core::{
+    App, BoxFuture, Component, Config, FromRequestParts, G, Html, HttpError, RequestParts, UrlFor,
+};
+use hive_session::Session;
+use minijinja::value::Kwargs;
+use minijinja::{AutoEscape, Environment, ErrorKind, Value};
+use serde::Serialize;
+
+pub use minijinja::context;
+
+/// Shared template engine stored in Hive's `App` state.
+pub struct TemplateEngine {
+    env: Environment<'static>,
+}
+
+impl TemplateEngine {
+    pub fn environment(&self) -> &Environment<'static> {
+        &self.env
+    }
+}
+
+/// Modular component configuring MiniJinja templates on a Hive [`App`].
+///
+/// Register via `App::new().with(Templates::from_dir("templates"))`.
+pub struct Templates {
+    dir: Option<PathBuf>,
+    in_memory: Vec<(String, String)>,
+}
+
+impl Default for Templates {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Templates {
+    pub fn new() -> Self {
+        Self {
+            dir: None,
+            in_memory: Vec::new(),
+        }
+    }
+
+    /// Load templates from a filesystem directory (reloads on each render via MiniJinja's loader).
+    pub fn from_dir(dir: impl Into<PathBuf>) -> Self {
+        Self {
+            dir: Some(dir.into()),
+            in_memory: Vec::new(),
+        }
+    }
+
+    /// Add an in-memory template (useful for embedded assets or unit tests).
+    pub fn add_template(mut self, name: impl Into<String>, source: impl Into<String>) -> Self {
+        self.in_memory.push((name.into(), source.into()));
+        self
+    }
+
+    pub fn build_engine(self) -> TemplateEngine {
+        let mut env = Environment::new();
+        env.set_auto_escape_callback(|name| {
+            if name.ends_with(".html") || name.ends_with(".htm") || name.ends_with(".xml") {
+                AutoEscape::Html
+            } else {
+                AutoEscape::None
+            }
+        });
+
+        if let Some(dir) = self.dir {
+            env.set_loader(minijinja::path_loader(dir));
+        }
+        for (name, source) in self.in_memory {
+            let _ = env.add_template_owned(name, source);
+        }
+
+        TemplateEngine { env }
+    }
+}
+
+impl Component for Templates {
+    fn register(self, app: App) -> App {
+        app.state(self.build_engine())
+    }
+}
+
+/// Request extractor providing Flask-style `render_template(name, ctx)` with automatic
+/// injection of `url_for`, `g`, `config`, `session`, and `get_flashed_messages`.
+#[derive(Clone)]
+pub struct RenderContext {
+    engine: Arc<TemplateEngine>,
+    g: G,
+    config: Config,
+    url_for: UrlFor,
+    session: Option<Session>,
+}
+
+impl RenderContext {
+    /// Render a Jinja2/MiniJinja template into an [`Html<String>`] response.
+    pub fn render_template<S: Serialize>(
+        &self,
+        template_name: &str,
+        user_ctx: S,
+    ) -> Result<Html<String>, HttpError> {
+        let tmpl = self.engine.env.get_template(template_name).map_err(|e| {
+            HttpError::internal(format!("template '{template_name}' load error: {e}"))
+        })?;
+
+        let mut merged = BTreeMap::<String, Value>::new();
+
+        // Inject safe config (strip SECRET_KEY).
+        let safe_cfg: BTreeMap<String, serde_json::Value> = self
+            .config
+            .all()
+            .iter()
+            .filter(|(k, _)| !k.contains("SECRET"))
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect();
+        merged.insert("config".into(), Value::from_serialize(&safe_cfg));
+
+        // Inject request-scoped `g`.
+        merged.insert("g".into(), Value::from_serialize(self.g.values()));
+
+        // Inject `session` snapshot and `get_flashed_messages()` if session middleware is active.
+        let session_opt = self.session.clone();
+        if let Some(ref s) = session_opt {
+            merged.insert("session".into(), Value::from_serialize(s.snapshot()));
+        } else {
+            merged.insert("session".into(), Value::from_serialize(BTreeMap::<String, String>::new()));
+        }
+
+        let session_for_fn = session_opt.clone();
+        merged.insert(
+            "get_flashed_messages".into(),
+            Value::from_function(move || -> Value {
+                if let Some(ref s) = session_for_fn {
+                    Value::from_serialize(s.take_flashed_messages())
+                } else {
+                    Value::from_serialize(Vec::<hive_session::FlashMessage>::new())
+                }
+            }),
+        );
+
+        // Inject `url_for(endpoint, key=val, ...)`.
+        let url_for_ref = self.url_for.clone();
+        merged.insert(
+            "url_for".into(),
+            Value::from_function(move |endpoint: String, kwargs: Kwargs| -> Result<Value, minijinja::Error> {
+                let mut pairs: Vec<(String, String)> = Vec::new();
+                for key in kwargs.args() {
+                    let val: Value = kwargs.get(key)?;
+                    pairs.push((key.to_string(), val.to_string()));
+                }
+                let borrowed: Vec<(&str, &str)> = pairs
+                    .iter()
+                    .map(|(k, v)| (k.as_str(), v.as_str()))
+                    .collect();
+                let url = url_for_ref.build(&endpoint, &borrowed).map_err(|e| {
+                    minijinja::Error::new(ErrorKind::InvalidOperation, e.message)
+                })?;
+                // Escape HTML special characters while preserving clean `/` path separators.
+                let safe = url
+                    .replace('&', "&amp;")
+                    .replace('"', "&quot;")
+                    .replace('\'', "&#x27;")
+                    .replace('<', "&lt;")
+                    .replace('>', "&gt;");
+                Ok(Value::from_safe_string(safe))
+            }),
+        );
+
+        // Merge caller-supplied template variables (caller keys take precedence).
+        let user_val = Value::from_serialize(&user_ctx);
+        if let Ok(iter) = user_val.try_iter() {
+            for key in iter {
+                if let Some(k_str) = key.as_str()
+                    && let Ok(v) = user_val.get_item(&key)
+                {
+                    merged.insert(k_str.to_string(), v);
+                }
+            }
+        }
+
+        let rendered = tmpl.render(Value::from(merged)).map_err(|e| {
+            HttpError::internal(format!("template '{template_name}' render error: {e}"))
+        })?;
+
+        Ok(Html(rendered))
+    }
+}
+
+impl FromRequestParts for RenderContext {
+    fn from_request_parts(parts: &mut RequestParts) -> BoxFuture<'_, Result<Self, HttpError>> {
+        let engine = parts.state::<TemplateEngine>();
+        let g = parts.g.clone();
+        let config = parts.app.config.clone();
+        let url_for = parts.url_for();
+        let session = parts.extensions.get::<Session>().map(|s| (*s).clone());
+
+        Box::pin(async move {
+            let engine = engine.ok_or_else(|| {
+                HttpError::internal(
+                    "Templates component not registered; add `.with(Templates::from_dir(...))` to App",
+                )
+            })?;
+            Ok(RenderContext {
+                engine,
+                g,
+                config,
+                url_for,
+                session,
+            })
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use hive_core::{Body, Method, StatusCode};
+    use hive_session::SessionConfig;
+
+    #[tokio::test]
+    async fn renders_template_with_url_for_g_and_flashes() {
+        let templates = Templates::new().add_template(
+            "home.html",
+            "<h1>{{ title }}</h1><a href=\"{{ url_for('user_detail', id=7) }}\">u</a><p>{{ g.note }}</p>{% for f in get_flashed_messages() %}[{{ f.category }}:{{ f.message }}]{% endfor %}",
+        );
+
+        let app = App::new()
+            .with(SessionConfig::new("test-secret"))
+            .with(templates)
+            .add_route("/users/<int:id>", vec![Method::GET], "user_detail", || async { "ok" })
+            .add_route(
+                "/",
+                vec![Method::GET],
+                "home",
+                |g: G, session: Session, ctx: RenderContext| async move {
+                    g.set_str("note", "hello-g");
+                    session.flash("info", "saved");
+                    ctx.render_template("home.html", context! { title => "Hive" })
+                },
+            )
+            .build()
+            .unwrap();
+
+        let req = http::Request::builder()
+            .method(Method::GET)
+            .uri("/")
+            .body(Body::empty())
+            .unwrap();
+        let resp = app.handle_http_request(req).await;
+        assert_eq!(resp.status(), StatusCode::OK);
+        let bytes = resp.into_body().collect_bytes(1024 * 1024).await.unwrap();
+        let html = String::from_utf8(bytes.to_vec()).unwrap();
+        assert_eq!(
+            html,
+            "<h1>Hive</h1><a href=\"/users/7\">u</a><p>hello-g</p>[info:saved]"
+        );
+    }
+}

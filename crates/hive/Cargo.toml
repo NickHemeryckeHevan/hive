@@ -1,0 +1,23 @@
+[package]
+name = "hive"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "A modular, Flask-inspired async Rust backend framework built on tokio and hyper"
+
+[features]
+default = ["macros", "sessions", "templates", "static-files", "testing"]
+macros = ["dep:hive-macros"]
+sessions = ["dep:hive-session"]
+templates = ["dep:hive-templates", "sessions"]
+static-files = ["dep:hive-static"]
+testing = ["dep:hive-testing"]
+
+[dependencies]
+hive-core.workspace = true
+hive-macros = { workspace = true, optional = true }
+hive-session = { workspace = true, optional = true }
+hive-templates = { workspace = true, optional = true }
+hive-static = { workspace = true, optional = true }
+hive-testing = { workspace = true, optional = true }

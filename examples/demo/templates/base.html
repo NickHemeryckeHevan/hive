@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>{{ title | default("Hive Demo") }}</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+  <header>
+    <h1>Hive Demo</h1>
+    <p>Request trace: <code>{{ g.request_tag | default("none") }}</code></p>
+  </header>
+
+  {% set flashes = get_flashed_messages() %}
+  {% if flashes %}
+  <ul class="flashes">
+    {% for flash in flashes %}
+    <li class="{{ flash.category }}">{{ flash.message }}</li>
+    {% endfor %}
+  </ul>
+  {% endif %}
+
+  <main>
+    {% block content %}{% endblock %}
+  </main>
+</body>
+</html>

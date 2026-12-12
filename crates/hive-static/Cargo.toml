@@ -1,0 +1,14 @@
+[package]
+name = "hive-static"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Async streaming static file serving and send_from_directory for Hive"
+
+[dependencies]
+hive-core.workspace = true
+http.workspace = true
+mime_guess.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true

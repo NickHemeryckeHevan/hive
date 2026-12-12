@@ -1,0 +1,17 @@
+[package]
+name = "hive-testing"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "In-process TestClient with cookie jar and assertion helpers for Hive"
+
+[dependencies]
+bytes.workspace = true
+cookie.workspace = true
+hive-core.workspace = true
+http.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+serde_urlencoded.workspace = true
+tokio.workspace = true

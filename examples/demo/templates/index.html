@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% block content %}
+  {% if session.user %}
+    <p>Signed in as <strong>{{ session.user }}</strong>.</p>
+    <form method="post" action="{{ url_for('logout') }}">
+      <button type="submit">Log out</button>
+    </form>
+  {% else %}
+    <p>Not signed in yet.</p>
+    <form method="post" action="{{ url_for('login') }}">
+      <input type="text" name="username" placeholder="Username" required>
+      <button type="submit">Log in</button>
+    </form>
+  {% endif %}
+
+  <p>Sample API link: <a href="{{ url_for('api.get_user', id=42) }}">/api/v1/users/42</a></p>
+{% endblock %}

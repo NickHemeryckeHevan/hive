@@ -1,0 +1,179 @@
+use std::future::Future;
+use std::marker::PhantomData;
+use std::sync::Arc;
+
+use http::Method;
+
+use crate::error::HttpError;
+use crate::extract::{BoxFuture, FromRequest, FromRequestParts};
+use crate::request::Request;
+use crate::response::{IntoResponse, Response};
+
+/// Trait for handler return types: either any [`IntoResponse`] or `Result<T, E>` where `E: Into<HttpError>`.
+///
+/// Returning `Err(...)` routes into the Blueprint/App error handler pipeline (just like Flask's `abort()`).
+pub trait IntoHandlerResult {
+    fn into_handler_result(self) -> Result<Response, HttpError>;
+}
+
+impl<T: IntoResponse> IntoHandlerResult for T {
+    fn into_handler_result(self) -> Result<Response, HttpError> {
+        Ok(self.into_response())
+    }
+}
+
+impl<T: IntoResponse, E: Into<HttpError>> IntoHandlerResult for Result<T, E> {
+    fn into_handler_result(self) -> Result<Response, HttpError> {
+        match self {
+            Ok(val) => Ok(val.into_response()),
+            Err(err) => Err(err.into()),
+        }
+    }
+}
+
+/// Type-erased async route handler stored inside the compiled router.
+pub trait ErasedHandler: Send + Sync + 'static {
+    fn call(&self, req: Request) -> BoxFuture<'static, Result<Response, HttpError>>;
+}
+
+/// Marker distinguishing handlers that only use `FromRequestParts` vs handlers that consume the body.
+pub struct PartsOnly;
+pub struct WithBody;
+
+/// Trait implemented automatically for async functions taking `0..=8` `FromRequestParts` extractors
+/// plus an optional final `FromRequest` body extractor.
+pub trait Handler<Args>: Clone + Send + Sync + 'static {
+    fn call(&self, req: Request) -> BoxFuture<'static, Result<Response, HttpError>>;
+}
+
+/// Convert any [`Handler`] into a type-erased [`Arc<dyn ErasedHandler>`].
+pub fn into_erased<H, Args>(handler: H) -> Arc<dyn ErasedHandler>
+where
+    H: Handler<Args>,
+    Args: Send + Sync + 'static,
+{
+    Arc::new(HandlerWrapper {
+        handler,
+        _marker: PhantomData,
+    })
+}
+
+struct HandlerWrapper<H, Args> {
+    handler: H,
+    _marker: PhantomData<fn() -> Args>,
+}
+
+impl<H, Args> ErasedHandler for HandlerWrapper<H, Args>
+where
+    H: Handler<Args>,
+    Args: Send + Sync + 'static,
+{
+    fn call(&self, req: Request) -> BoxFuture<'static, Result<Response, HttpError>> {
+        self.handler.call(req)
+    }
+}
+
+// 0-arg handler
+impl<F, Fut, Res> Handler<(PartsOnly,)> for F
+where
+    F: Fn() -> Fut + Clone + Send + Sync + 'static,
+    Fut: Future<Output = Res> + Send + 'static,
+    Res: IntoHandlerResult,
+{
+    fn call(&self, _req: Request) -> BoxFuture<'static, Result<Response, HttpError>> {
+        let f = self.clone();
+        Box::pin(async move { f().await.into_handler_result() })
+    }
+}
+
+// 1-arg body-only handler
+impl<F, Fut, Res, B> Handler<(WithBody, B)> for F
+where
+    F: Fn(B) -> Fut + Clone + Send + Sync + 'static,
+    Fut: Future<Output = Res> + Send + 'static,
+    Res: IntoHandlerResult,
+    B: FromRequest + 'static,
+{
+    fn call(&self, req: Request) -> BoxFuture<'static, Result<Response, HttpError>> {
+        let f = self.clone();
+        Box::pin(async move {
+            let body_arg = B::from_request(req).await?;
+            f(body_arg).await.into_handler_result()
+        })
+    }
+}
+
+macro_rules! impl_handler_parts {
+    ($($ty:ident),+) => {
+        #[allow(non_snake_case)]
+        impl<F, Fut, Res, $($ty),+> Handler<(PartsOnly, $($ty),+)> for F
+        where
+            F: Fn($($ty),+) -> Fut + Clone + Send + Sync + 'static,
+            Fut: Future<Output = Res> + Send + 'static,
+            Res: IntoHandlerResult,
+            $($ty: FromRequestParts + 'static),+
+        {
+            fn call(&self, req: Request) -> BoxFuture<'static, Result<Response, HttpError>> {
+                let f = self.clone();
+                Box::pin(async move {
+                    let (mut parts, _body) = req.into_parts();
+                    $(
+                        let $ty = $ty::from_request_parts(&mut parts).await?;
+                    )+
+                    f($($ty),+).await.into_handler_result()
+                })
+            }
+        }
+
+        #[allow(non_snake_case)]
+        impl<F, Fut, Res, $($ty),+, Last> Handler<(WithBody, $($ty),+, Last)> for F
+        where
+            F: Fn($($ty),+, Last) -> Fut + Clone + Send + Sync + 'static,
+            Fut: Future<Output = Res> + Send + 'static,
+            Res: IntoHandlerResult,
+            $($ty: FromRequestParts + 'static),+,
+            Last: FromRequest + 'static,
+        {
+            fn call(&self, req: Request) -> BoxFuture<'static, Result<Response, HttpError>> {
+                let f = self.clone();
+                Box::pin(async move {
+                    let (mut parts, body) = req.into_parts();
+                    $(
+                        let $ty = $ty::from_request_parts(&mut parts).await?;
+                    )+
+                    let last = Last::from_request(Request::new(parts, body)).await?;
+                    f($($ty),+, last).await.into_handler_result()
+                })
+            }
+        }
+    };
+}
+
+impl_handler_parts!(T1);
+impl_handler_parts!(T1, T2);
+impl_handler_parts!(T1, T2, T3);
+impl_handler_parts!(T1, T2, T3, T4);
+impl_handler_parts!(T1, T2, T3, T4, T5);
+impl_handler_parts!(T1, T2, T3, T4, T5, T6);
+impl_handler_parts!(T1, T2, T3, T4, T5, T6, T7);
+impl_handler_parts!(T1, T2, T3, T4, T5, T6, T7, T8);
+
+/// Metadata + handler bundle produced by `#[route]`, `#[get]`, `#[post]`, etc.
+/// Passed directly to `app.route(my_handler)` or `blueprint.route(my_handler)`.
+pub struct RouteSpec {
+    pub rule: String,
+    pub methods: Vec<Method>,
+    pub endpoint: String,
+    pub handler: Arc<dyn ErasedHandler>,
+}
+
+/// Trait implemented by proc-macro route structs so `app.route(index)` works ergonomically.
+pub trait IntoRouteSpec {
+    fn into_route_spec(self) -> RouteSpec;
+}
+
+impl IntoRouteSpec for RouteSpec {
+    fn into_route_spec(self) -> RouteSpec {
+        self
+    }
+}

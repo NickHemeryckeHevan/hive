@@ -1,0 +1,60 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/hive",
+    "crates/hive-core",
+    "crates/hive-macros",
+    "crates/hive-session",
+    "crates/hive-templates",
+    "crates/hive-static",
+    "crates/hive-testing",
+    "crates/hive-cli",
+    "examples/demo",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/NickHemeryckeHevan/hive"
+description = "A modular, Flask-inspired async Rust backend framework built on tokio and hyper"
+
+[workspace.dependencies]
+hive = { path = "crates/hive", version = "0.1.0" }
+hive-core = { path = "crates/hive-core", version = "0.1.0" }
+hive-macros = { path = "crates/hive-macros", version = "0.1.0" }
+hive-session = { path = "crates/hive-session", version = "0.1.0" }
+hive-templates = { path = "crates/hive-templates", version = "0.1.0" }
+hive-static = { path = "crates/hive-static", version = "0.1.0" }
+hive-testing = { path = "crates/hive-testing", version = "0.1.0" }
+
+base64 = "0.22"
+bytes = "1"
+clap = { version = "4", features = ["derive"] }
+cookie = { version = "0.18", features = ["percent-encode"] }
+futures-util = "0.3"
+hmac = "0.12"
+http = "1"
+http-body = "1"
+http-body-util = "0.1"
+hyper = { version = "1", features = ["http1", "http2", "server"] }
+hyper-util = { version = "0.1", features = ["tokio", "http1", "http2", "server-auto"] }
+matchit = "0.8"
+mime_guess = "2"
+minijinja = { version = "2", features = ["loader", "builtins"] }
+percent-encoding = "2"
+proc-macro2 = "1"
+quote = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+serde_urlencoded = "0.7"
+sha2 = "0.10"
+subtle = "2"
+syn = { version = "2", features = ["full"] }
+thiserror = "2"
+tokio = { version = "1", features = ["full"] }
+tokio-util = { version = "0.7", features = ["io"] }
+toml = "0.8"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+uuid = { version = "1", features = ["v4", "serde"] }
