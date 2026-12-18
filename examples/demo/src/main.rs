@@ -75,24 +75,26 @@ async fn api_not_found(err: HttpError) -> Reply {
     (json!({ "api_error": err.message, "status": 404 }), 404)
 }
 
+/// `new WebSocket("ws://127.0.0.1:5000/echo")` in the browser console.
+#[websocket("/echo")]
+async fn echo_socket(mut ws: WebSocket) -> Reply {
+    while let Some(msg) = ws.recv().await {
+        ws.send(msg).await?;
+    }
+}
+
 #[get("/health")]
 async fn health() -> Reply {
     json!({ "status": "ok", "framework": "hive" })
 }
 
-fn build_app(templates_dir: PathBuf, static_dir: PathBuf) -> Result<CompiledApp, HiveError> {
-    let config = Config::from_env();
-    let secret = config
-        .secret_key()
-        .unwrap_or("dev-insecure-secret-key-change-me")
-        .to_string();
-
+fn build_app(config: Config) -> Result<CompiledApp, HiveError> {
     // Routes and hooks above register themselves; only the blueprint's prefix is set here.
     App::new()
         .config(config)
-        .with(SessionConfig::new(secret))
-        .with(Templates::from_dir(templates_dir))
-        .with(StaticFiles::new("/static", static_dir))
+        .with(SessionConfig::default())
+        .with(Templates::from_dir(resolve_asset_dir("templates")))
+        .with(StaticFiles::new("/static", resolve_asset_dir("static")))
         .register_blueprint(Blueprint::new("api").url_prefix("/api/v1"))
         .build()
 }
@@ -106,25 +108,8 @@ fn resolve_asset_dir(name: &str) -> PathBuf {
 }
 
 #[tokio::main]
-async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")),
-        )
-        .init();
-
-    let app = build_app(resolve_asset_dir("templates"), resolve_asset_dir("static"))?;
-
-    if std::env::var("HIVE_PRINT_ROUTES").is_ok() {
-        print!("{}", app.format_routes_table());
-        return Ok(());
-    }
-
-    let host = std::env::var("HIVE_HOST").unwrap_or_else(|_| "127.0.0.1".into());
-    let port = std::env::var("HIVE_PORT").unwrap_or_else(|_| "5000".into());
-    app.serve(format!("{host}:{port}")).await?;
-    Ok(())
+async fn main() -> Result<(), HiveError> {
+    build_app(Config::from_env())?.run("127.0.0.1:5000").await
 }
 
 #[cfg(test)]
@@ -132,8 +117,7 @@ mod tests {
     use super::*;
 
     fn test_client() -> TestClient {
-        let base = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-        let app = build_app(base.join("templates"), base.join("static")).unwrap();
+        let app = build_app(Config::new().set("SECRET_KEY", "test")).unwrap();
         TestClient::new(app)
     }
 

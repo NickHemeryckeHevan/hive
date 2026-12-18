@@ -4,10 +4,10 @@ use http::{HeaderMap, HeaderName, HeaderValue, StatusCode};
 use serde_json::json;
 use thiserror::Error;
 
-use crate::response::{IntoResponse, Response};
+use crate::response::{Html, IntoResponse, Response};
 
 /// Framework-level startup, configuration, routing, or I/O error.
-#[derive(Debug, Error)]
+#[derive(Error)]
 pub enum HiveError {
     #[error("route error: {0}")]
     Route(String),
@@ -19,12 +19,23 @@ pub enum HiveError {
     Http(String),
 }
 
+/// Readable when `main` returns it (`Error: route error: …`).
+impl fmt::Debug for HiveError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Display::fmt(self, f)
+    }
+}
+
 /// Request-scoped HTTP error (analogous to Flask's `werkzeug.exceptions.HTTPException` / `abort()`).
+///
+/// `message` is for the visitor. What went wrong inside the app goes in [`HttpError::detail`]:
+/// that is logged, and only shown to the visitor when the config value `DEBUG` is on.
 #[derive(Debug, Clone)]
 pub struct HttpError {
     pub status: StatusCode,
     pub message: String,
     pub headers: HeaderMap,
+    detail: Option<String>,
 }
 
 impl HttpError {
@@ -33,6 +44,7 @@ impl HttpError {
             status,
             message: message.into(),
             headers: HeaderMap::new(),
+            detail: None,
         }
     }
 
@@ -69,19 +81,40 @@ impl HttpError {
         Self::new(StatusCode::PAYLOAD_TOO_LARGE, message)
     }
 
-    pub fn internal(message: impl Into<String>) -> Self {
-        Self::new(StatusCode::INTERNAL_SERVER_ERROR, message)
+    pub fn unsupported_media_type(message: impl Into<String>) -> Self {
+        Self::new(StatusCode::UNSUPPORTED_MEDIA_TYPE, message)
+    }
+
+    /// A 500. `detail` says what went wrong: it is logged, the visitor only sees
+    /// "Internal Server Error" (use `abort(500, "...")` for a message visitors may read).
+    pub fn internal(detail: impl Into<String>) -> Self {
+        Self::new(StatusCode::INTERNAL_SERVER_ERROR, "Internal Server Error").with_detail(detail)
     }
 
     pub fn with_header(mut self, name: HeaderName, value: HeaderValue) -> Self {
         self.headers.insert(name, value);
         self
     }
+
+    /// Attach information for the log.
+    pub fn with_detail(mut self, detail: impl Into<String>) -> Self {
+        self.detail = Some(detail.into());
+        self
+    }
+
+    /// What went wrong inside the app; not meant for visitors.
+    pub fn detail(&self) -> Option<&str> {
+        self.detail.as_deref()
+    }
 }
 
 impl fmt::Display for HttpError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{} {}", self.status.as_u16(), self.message)
+        write!(f, "{} {}", self.status.as_u16(), self.message)?;
+        match &self.detail {
+            Some(detail) => write!(f, " ({detail})"),
+            None => Ok(()),
+        }
     }
 }
 
@@ -95,18 +128,46 @@ where
     E: std::error::Error + Send + Sync + 'static,
 {
     fn from(err: E) -> Self {
-        tracing::error!(error = %err, "unhandled error in request");
-        HttpError::internal("Internal Server Error")
+        let mut detail = err.to_string();
+        let mut source = err.source();
+        while let Some(cause) = source {
+            detail.push_str(&format!(": {cause}"));
+            source = cause.source();
+        }
+        HttpError::internal(detail)
     }
 }
 
+/// The built-in error answer: a small page for browsers, JSON for everything else.
 impl IntoResponse for HttpError {
     fn into_response(self) -> Response {
-        let body = json!({
-            "error": self.message,
-            "status": self.status.as_u16(),
-        });
-        let mut resp = crate::response::Json(body).into_response();
+        let req = crate::current::try_request();
+        let detail = self
+            .detail
+            .as_deref()
+            .filter(|_| req.as_ref().is_some_and(|r| r.config().debug()));
+        let code = self.status.as_u16();
+
+        let mut resp = if req.as_ref().is_some_and(|r| r.wants_html()) {
+            let title = format!("{code} {}", self.status.canonical_reason().unwrap_or(""));
+            let mut body = format!(
+                "<!doctype html>\n<meta charset=\"utf-8\">\n<title>{title}</title>\n<h1>{title}</h1>\n"
+            );
+            if Some(self.message.as_str()) != self.status.canonical_reason() {
+                body.push_str(&format!("<p>{}</p>\n", escape_html(&self.message)));
+            }
+            if let Some(d) = detail {
+                body.push_str(&format!("<pre>{}</pre>\n", escape_html(d)));
+            }
+            Html(body).into_response()
+        } else {
+            let mut body = json!({ "error": self.message, "status": code });
+            if let Some(d) = detail {
+                body["detail"] = d.into();
+            }
+            body.into_response()
+        };
+
         *resp.status_mut() = self.status;
         for (k, v) in self.headers {
             if let Some(name) = k {
@@ -117,7 +178,33 @@ impl IntoResponse for HttpError {
     }
 }
 
+fn escape_html(raw: &str) -> String {
+    raw.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+}
+
 /// Flask-style `abort(status, message)` helper.
 pub fn abort(status: u16, message: impl Into<String>) -> HttpError {
     HttpError::from_u16(status, message)
+}
+
+/// Turn a missing value into an HTTP error: `let task = tasks.get(id).or_404()?;`
+pub trait OrAbort<T> {
+    /// `None` becomes this error: `.or_abort(400, "Pick a file")?`.
+    fn or_abort(self, status: u16, message: impl Into<String>) -> Result<T, HttpError>;
+
+    /// `None` becomes a 404, like `get_or_404` in Flask-SQLAlchemy.
+    fn or_404(self) -> Result<T, HttpError>;
+}
+
+impl<T> OrAbort<T> for Option<T> {
+    fn or_abort(self, status: u16, message: impl Into<String>) -> Result<T, HttpError> {
+        self.ok_or_else(|| abort(status, message))
+    }
+
+    fn or_404(self) -> Result<T, HttpError> {
+        self.or_abort(404, "Not Found")
+    }
 }

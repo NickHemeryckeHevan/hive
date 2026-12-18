@@ -3,7 +3,7 @@
 //! so they don't have to be listed again with `.route(...)`.
 
 use crate::handler::RouteSpec;
-use crate::hooks::{AfterHook, BeforeHook, ErrorHandlerFn};
+use crate::hooks::{AfterHook, BeforeHook, ErrorHandlerFn, TeardownHook};
 
 /// A route found by the macros. `blueprint` is the full blueprint name (`"api"`, `"admin.users"`).
 pub struct AutoRoute {
@@ -16,6 +16,8 @@ pub struct AutoRoute {
 pub enum AutoHookKind {
     Before(fn() -> BeforeHook),
     After(fn() -> AfterHook),
+    Teardown(fn() -> TeardownHook),
+    /// Status code, or 0 for every error.
     Error(u16, fn() -> ErrorHandlerFn),
 }
 

@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::net::SocketAddr;
 use std::sync::{Arc, RwLock};
 
 use bytes::Bytes;
@@ -7,6 +8,9 @@ use hive_core::{App, Body, CompiledApp, HeaderMap, HeaderName, HeaderValue, Meth
 use http::header;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
+use tokio::net::TcpListener;
+use tokio::sync::oneshot;
+use tokio::task::JoinHandle;
 
 /// In-process HTTP test client (analogous to Flask's `app.test_client()`).
 ///
@@ -123,6 +127,39 @@ impl TestRequestBuilder {
         self
     }
 
+    /// Send an upload form: text fields and files as `(field, filename, content)`.
+    pub fn multipart(mut self, fields: &[(&str, &str)], files: &[(&str, &str, &[u8])]) -> Self {
+        const BOUNDARY: &str = "hive-test-boundary";
+        let mut body = Vec::new();
+        for (name, value) in fields {
+            body.extend_from_slice(
+                format!(
+                    "--{BOUNDARY}\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n{value}\r\n"
+                )
+                .as_bytes(),
+            );
+        }
+        for (name, filename, content) in files {
+            body.extend_from_slice(
+                format!(
+                    "--{BOUNDARY}\r\nContent-Disposition: form-data; name=\"{name}\"; \
+                     filename=\"{filename}\"\r\nContent-Type: application/octet-stream\r\n\r\n"
+                )
+                .as_bytes(),
+            );
+            body.extend_from_slice(content);
+            body.extend_from_slice(b"\r\n");
+        }
+        body.extend_from_slice(format!("--{BOUNDARY}--\r\n").as_bytes());
+        self.headers.insert(
+            header::CONTENT_TYPE,
+            HeaderValue::from_str(&format!("multipart/form-data; boundary={BOUNDARY}"))
+                .expect("valid header value"),
+        );
+        self.body = Body::from(body);
+        self
+    }
+
     pub async fn send(mut self) -> TestResponse {
         // Attach stored cookies unless caller explicitly provided a Cookie header.
         if !self.headers.contains_key(header::COOKIE)
@@ -224,5 +261,56 @@ impl TestResponse {
             self.text()
         );
         self
+    }
+}
+
+/// The app on a real port of this computer, for tests that need a connection (WebSockets,
+/// other HTTP clients). It stops when dropped.
+pub struct TestServer {
+    addr: SocketAddr,
+    stop: Option<oneshot::Sender<()>>,
+    done: JoinHandle<()>,
+}
+
+impl TestServer {
+    pub async fn start(app: CompiledApp) -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("open a port for TestServer");
+        let addr = listener.local_addr().expect("address of TestServer");
+        let (stop, stopped) = oneshot::channel::<()>();
+        let done = tokio::spawn(async move {
+            let stopped = async {
+                let _ = stopped.await;
+            };
+            app.serve_on(listener, stopped)
+                .await
+                .expect("TestServer runs");
+        });
+        Self {
+            addr,
+            stop: Some(stop),
+            done,
+        }
+    }
+
+    pub fn addr(&self) -> SocketAddr {
+        self.addr
+    }
+
+    /// `http://127.0.0.1:<port><path>`
+    pub fn url(&self, path: &str) -> String {
+        format!("http://{}{path}", self.addr)
+    }
+
+    /// `ws://127.0.0.1:<port><path>`
+    pub fn ws_url(&self, path: &str) -> String {
+        format!("ws://{}{path}", self.addr)
+    }
+
+    /// Stop like on Ctrl+C and wait until running requests are done.
+    pub async fn stop(mut self) {
+        drop(self.stop.take());
+        self.done.await.expect("TestServer stops");
     }
 }

@@ -21,9 +21,10 @@ pub type AfterHook = Arc<
 pub type TeardownHook =
     Arc<dyn Fn(HookContext, Option<HttpError>) -> BoxFuture<'static, ()> + Send + Sync>;
 
-/// Error handler registered for a specific HTTP status code.
-pub type ErrorHandlerFn =
-    Arc<dyn Fn(HookContext, HttpError) -> BoxFuture<'static, Response> + Send + Sync>;
+/// Error page for one HTTP status code (or for all). If it fails itself, the 500 page is used.
+pub type ErrorHandlerFn = Arc<
+    dyn Fn(HookContext, HttpError) -> BoxFuture<'static, Result<Response, HttpError>> + Send + Sync,
+>;
 
 pub fn make_before_hook<F, Fut>(f: F) -> BeforeHook
 where
@@ -57,7 +58,7 @@ where
 {
     Arc::new(move |ctx, err| {
         let fut = f(ctx, err);
-        Box::pin(async move { fut.await.into_response() })
+        Box::pin(async move { Ok(fut.await.into_response()) })
     })
 }
 
@@ -147,10 +148,17 @@ where
         Box::pin(async move {
             match crate::handler::IntoHandlerResult::into_handler_result(fut.await) {
                 // Unlike Flask, the page keeps the error's status unless it sets its own.
-                Ok(resp) if resp.status() == http::StatusCode::OK => resp.with_status(status),
-                Ok(resp) => resp,
-                Err(e) => e.into_response(),
+                Ok(resp) if resp.status() == http::StatusCode::OK => Ok(resp.with_status(status)),
+                other => other,
             }
         })
     })
+}
+
+pub fn teardown_hook_from_fn<F, Fut>(f: F) -> TeardownHook
+where
+    F: Fn(Option<HttpError>) -> Fut + Send + Sync + 'static,
+    Fut: Future<Output = ()> + Send + 'static,
+{
+    Arc::new(move |_ctx, err| Box::pin(f(err)))
 }

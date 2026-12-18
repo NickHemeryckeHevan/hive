@@ -278,7 +278,8 @@ impl<T: DeserializeOwned + Send + 'static> FromRequest for Json<T> {
     }
 }
 
-/// URL-encoded HTML form body extractor (`application/x-www-form-urlencoded`).
+/// The fields of an HTML form. Also reads the text fields of a `multipart/form-data` form; take
+/// [`Files`](crate::Files) instead to get the uploaded files too.
 #[derive(Debug, Clone)]
 pub struct Form<T>(pub T);
 
@@ -292,6 +293,13 @@ impl<T> Deref for Form<T> {
 impl<T: DeserializeOwned + Send + 'static> FromRequest for Form<T> {
     fn from_request(req: Request) -> BoxFuture<'static, Result<Self, HttpError>> {
         Box::pin(async move {
+            match req.mimetype().as_deref() {
+                Some("multipart/form-data") => {
+                    return crate::Files::from_request(req).await?.form().map(Form);
+                }
+                Some("application/x-www-form-urlencoded") | None => {}
+                Some(_) => return Err(HttpError::unsupported_media_type("expected form data")),
+            }
             let bytes = req.into_bytes().await?;
             serde_urlencoded::from_bytes::<T>(&bytes)
                 .map(Form)

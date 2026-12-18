@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -10,46 +11,51 @@ use minijinja::value::Kwargs;
 use minijinja::{AutoEscape, Environment, ErrorKind, Value};
 use serde::Serialize;
 
-pub use minijinja::context;
+pub use minijinja::{self, context};
+
+type Setup = Arc<dyn Fn(&mut Environment<'static>) + Send + Sync>;
 
 /// Shared template engine stored in Hive's `App` state.
 pub struct TemplateEngine {
     env: Environment<'static>,
+    source: Templates,
 }
 
 impl TemplateEngine {
     pub fn environment(&self) -> &Environment<'static> {
         &self.env
     }
+
+    /// With `DEBUG` on, read the files again for every page so edits show at once.
+    fn for_request(&self, debug: bool) -> Result<Cow<'_, Environment<'static>>, HttpError> {
+        if !debug || self.source.dir.is_none() {
+            return Ok(Cow::Borrowed(&self.env));
+        }
+        let fresh = self.source.environment().map_err(HttpError::internal)?;
+        Ok(Cow::Owned(fresh))
+    }
 }
 
 /// Modular component configuring MiniJinja templates on a Hive [`App`].
 ///
 /// Register via `App::new().with(Templates::from_dir("templates"))`.
+#[derive(Clone, Default)]
 pub struct Templates {
     dir: Option<PathBuf>,
     in_memory: Vec<(String, String)>,
-}
-
-impl Default for Templates {
-    fn default() -> Self {
-        Self::new()
-    }
+    setup: Vec<Setup>,
 }
 
 impl Templates {
     pub fn new() -> Self {
-        Self {
-            dir: None,
-            in_memory: Vec::new(),
-        }
+        Self::default()
     }
 
-    /// Load templates from a filesystem directory (reloads on each render via MiniJinja's loader).
+    /// Load templates from a directory. They are read once; with `DEBUG` on, for every page.
     pub fn from_dir(dir: impl Into<PathBuf>) -> Self {
         Self {
             dir: Some(dir.into()),
-            in_memory: Vec::new(),
+            ..Self::default()
         }
     }
 
@@ -59,7 +65,17 @@ impl Templates {
         self
     }
 
-    pub fn build_engine(self) -> TemplateEngine {
+    /// Change the MiniJinja environment, for instance to add a filter like Flask's
+    /// `@app.template_filter`: `.configure(|env| env.add_filter("euro", euro))`.
+    pub fn configure(
+        mut self,
+        setup: impl Fn(&mut Environment<'static>) + Send + Sync + 'static,
+    ) -> Self {
+        self.setup.push(Arc::new(setup));
+        self
+    }
+
+    fn environment(&self) -> Result<Environment<'static>, String> {
         let mut env = Environment::new();
         env.set_auto_escape_callback(|name| {
             if name.ends_with(".html") || name.ends_with(".htm") || name.ends_with(".xml") {
@@ -68,26 +84,38 @@ impl Templates {
                 AutoEscape::None
             }
         });
-
-        if let Some(dir) = self.dir {
+        if let Some(dir) = &self.dir {
             env.set_loader(minijinja::path_loader(dir));
         }
-        for (name, source) in self.in_memory {
-            let _ = env.add_template_owned(name, source);
+        for (name, source) in &self.in_memory {
+            env.add_template_owned(name.clone(), source.clone())
+                .map_err(|e| format!("template '{name}': {e}"))?;
         }
-
-        TemplateEngine { env }
+        for setup in &self.setup {
+            setup(&mut env);
+        }
+        Ok(env)
     }
 }
 
 impl Component for Templates {
     fn register(self, app: App) -> App {
-        app.state(self.build_engine())
+        match self.environment() {
+            Ok(env) => app.state(TemplateEngine { env, source: self }),
+            Err(message) => app.fail(message),
+        }
     }
 }
 
+/// Config values templates must not show by accident.
+fn is_secret(key: &str) -> bool {
+    ["SECRET", "PASSWORD", "TOKEN", "KEY"]
+        .iter()
+        .any(|word| key.contains(word))
+}
+
 /// Request extractor providing Flask-style `render_template(name, ctx)` with automatic
-/// injection of `url_for`, `g`, `config`, `session`, and `get_flashed_messages`.
+/// injection of `url_for`, `request`, `g`, `config`, `session`, and `get_flashed_messages`.
 #[derive(Clone)]
 pub struct RenderContext {
     engine: Arc<TemplateEngine>,
@@ -104,21 +132,34 @@ impl RenderContext {
         template_name: &str,
         user_ctx: S,
     ) -> Result<Html<String>, HttpError> {
-        let tmpl = self.engine.env.get_template(template_name).map_err(|e| {
-            HttpError::internal(format!("template '{template_name}' load error: {e}"))
+        let env = self.engine.for_request(self.config.debug())?;
+        let tmpl = env.get_template(template_name).map_err(|e| {
+            HttpError::internal(format!("template '{template_name}' load error: {e:#}"))
         })?;
 
         let mut merged = BTreeMap::<String, Value>::new();
 
-        // Inject safe config (strip SECRET_KEY).
+        // Inject the config without its secrets.
         let safe_cfg: BTreeMap<String, serde_json::Value> = self
             .config
             .all()
             .iter()
-            .filter(|(k, _)| !k.contains("SECRET"))
+            .filter(|(k, _)| !is_secret(k))
             .map(|(k, v)| (k.clone(), v.clone()))
             .collect();
         merged.insert("config".into(), Value::from_serialize(&safe_cfg));
+
+        if let Some(req) = hive_core::try_request() {
+            merged.insert(
+                "request".into(),
+                context! {
+                    path => req.path(),
+                    method => req.method.as_str(),
+                    endpoint => req.endpoint.clone(),
+                    args => req.args::<BTreeMap<String, String>>().unwrap_or_default(),
+                },
+            );
+        }
 
         // Inject request-scoped `g`.
         merged.insert("g".into(), Value::from_serialize(self.g.values()));
@@ -189,7 +230,7 @@ impl RenderContext {
         }
 
         let rendered = tmpl.render(Value::from(merged)).map_err(|e| {
-            HttpError::internal(format!("template '{template_name}' render error: {e}"))
+            HttpError::internal(format!("template '{template_name}' render error: {e:#}"))
         })?;
 
         Ok(Html(rendered))

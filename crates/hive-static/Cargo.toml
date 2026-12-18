@@ -9,6 +9,7 @@ description = "Async streaming static file serving and send_from_directory for H
 [dependencies]
 hive-core.workspace = true
 http.workspace = true
+httpdate.workspace = true
 mime_guess.workspace = true
 tokio.workspace = true
 tokio-util.workspace = true

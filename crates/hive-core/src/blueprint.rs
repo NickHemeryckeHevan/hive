@@ -4,7 +4,7 @@ use std::future::Future;
 use http::Method;
 
 use crate::error::HttpError;
-use crate::handler::{Handler, RouteSpec, into_erased, macro_route_of};
+use crate::handler::{Handler, RouteSpec, into_erased, macro_routes_of};
 use crate::hooks::{
     AfterHook, BeforeHook, ErrorHandlerFn, TeardownHook, make_after_hook, make_before_hook,
     make_error_handler, make_teardown_hook,
@@ -48,8 +48,8 @@ impl Blueprint {
     /// Add a handler written with a route attribute (`#[get("/users")]`). Only needed with
     /// `App::manual_routes()`; otherwise use `blueprint = name` in the attribute.
     pub fn route<F: 'static>(mut self, _handler: F) -> Self {
-        match macro_route_of::<F>() {
-            Ok(spec) => self.routes.push(spec),
+        match macro_routes_of::<F>() {
+            Ok(specs) => self.routes.extend(specs),
             Err(e) => self.errors.push(e),
         }
         self

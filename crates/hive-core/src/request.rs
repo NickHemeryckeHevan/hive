@@ -1,8 +1,11 @@
 use std::collections::HashMap;
+use std::net::{IpAddr, SocketAddr};
+use std::ops::Deref;
 use std::sync::Arc;
+use std::time::Duration;
 
 use bytes::Bytes;
-use http::{HeaderMap, Method, Uri, Version};
+use http::{HeaderMap, Method, Uri, Version, header};
 use serde::de::DeserializeOwned;
 
 use crate::app::AppInner;
@@ -10,6 +13,11 @@ use crate::context::{Config, Cookies, G, TypeMap};
 use crate::error::HttpError;
 use crate::response::Body;
 use crate::router::UrlFor;
+
+/// Address of the socket peer. The server puts it in the request's `http::Extensions`;
+/// tests may do the same.
+#[derive(Debug, Clone, Copy)]
+pub struct PeerAddr(pub SocketAddr);
 
 /// Non-body metadata and request-scoped state available to `FromRequestParts` extractors.
 pub struct RequestParts {
@@ -20,6 +28,8 @@ pub struct RequestParts {
     pub path_params: HashMap<String, String>,
     pub endpoint: Option<String>,
     pub blueprint: Option<String>,
+    /// See [`RequestInfo::remote_addr`].
+    pub remote_addr: Option<IpAddr>,
     pub g: G,
     pub cookies: Cookies,
     pub extensions: TypeMap,
@@ -52,18 +62,19 @@ impl RequestParts {
     }
 
     pub fn to_hook_context(&self) -> HookContext {
-        HookContext {
+        HookContext(Arc::new(RequestInfo {
             method: self.method.clone(),
             uri: self.uri.clone(),
             headers: self.headers.clone(),
             path_params: self.path_params.clone(),
             endpoint: self.endpoint.clone(),
             blueprint: self.blueprint.clone(),
+            remote_addr: self.remote_addr,
             g: self.g.clone(),
             cookies: self.cookies.clone(),
             extensions: self.extensions.clone(),
             app: Arc::clone(&self.app),
-        }
+        }))
     }
 }
 
@@ -106,38 +117,75 @@ impl Request {
         (self.parts, self.body)
     }
 
-    pub async fn into_bytes(self) -> Result<Bytes, HttpError> {
-        let limit = self.parts.app.config.max_content_length();
-        self.body
-            .collect_bytes(limit)
-            .await
-            .map_err(|e| HttpError::payload_too_large(e.to_string()))
+    /// The `Content-Type` without parameters, in lower case (`"application/json"`).
+    pub fn mimetype(&self) -> Option<String> {
+        let raw = self
+            .parts
+            .headers
+            .get(header::CONTENT_TYPE)?
+            .to_str()
+            .ok()?;
+        Some(raw.split(';').next()?.trim().to_ascii_lowercase())
     }
 
+    /// Read the body: 413 above `MAX_CONTENT_LENGTH` bytes, 408 when the client stops sending
+    /// for `BODY_TIMEOUT` seconds, 400 when it breaks off.
+    pub async fn into_bytes(self) -> Result<Bytes, HttpError> {
+        let config = &self.parts.app.config;
+        let idle = Duration::from_secs(config.body_timeout());
+        self.body
+            .collect_limited(config.max_content_length(), Some(idle))
+            .await
+    }
+
+    /// Parse a JSON body. Like Flask, the request must say it is JSON (415 otherwise).
     pub async fn json<T: DeserializeOwned>(self) -> Result<T, HttpError> {
+        let is_json = self
+            .mimetype()
+            .is_some_and(|m| m == "application/json" || m.ends_with("+json"));
+        if !is_json {
+            return Err(HttpError::unsupported_media_type(
+                "expected a JSON body with Content-Type: application/json",
+            ));
+        }
         let bytes = self.into_bytes().await?;
         serde_json::from_slice(&bytes)
             .map_err(|e| HttpError::bad_request(format!("invalid JSON body: {e}")))
     }
 }
 
-/// Cloneable request context passed to `before_request`, `after_request`,
-/// `teardown_request`, and `error_handler` callbacks without lifetime friction.
-#[derive(Clone)]
-pub struct HookContext {
+/// What is known about a request apart from its body. Read it through `hive::request()` or the
+/// [`HookContext`] a hook gets.
+pub struct RequestInfo {
     pub method: Method,
     pub uri: Uri,
     pub headers: HeaderMap,
     pub path_params: HashMap<String, String>,
     pub endpoint: Option<String>,
     pub blueprint: Option<String>,
+    /// The visitor's IP address, like Flask's `request.remote_addr`. Behind reverse proxies set
+    /// the config value `TRUSTED_PROXIES` to how many there are; only then is
+    /// `X-Forwarded-For` believed (anyone can send that header).
+    pub remote_addr: Option<IpAddr>,
     pub g: G,
     pub cookies: Cookies,
     pub extensions: TypeMap,
     pub app: Arc<AppInner>,
 }
 
-impl HookContext {
+/// The current request, as passed to hooks and returned by `hive::request()`.
+/// Cheap to clone; its fields are those of [`RequestInfo`].
+#[derive(Clone)]
+pub struct HookContext(Arc<RequestInfo>);
+
+impl Deref for HookContext {
+    type Target = RequestInfo;
+    fn deref(&self) -> &RequestInfo {
+        &self.0
+    }
+}
+
+impl RequestInfo {
     pub fn path(&self) -> &str {
         self.uri.path()
     }
@@ -164,6 +212,17 @@ impl HookContext {
         self.headers.get(name).and_then(|v| v.to_str().ok())
     }
 
+    /// A cookie the client sent, like Flask's `request.cookies.get(name)`.
+    pub fn cookie(&self, name: &str) -> Option<&str> {
+        self.cookies.get(name)
+    }
+
+    /// Host (and port) the client asked for, like Flask's `request.host`.
+    pub fn host(&self) -> Option<&str> {
+        self.header("host")
+            .or_else(|| self.uri.authority().map(|a| a.as_str()))
+    }
+
     /// One query-string value, like Flask's `request.args.get(name)`.
     pub fn arg(&self, name: &str) -> Option<String> {
         serde_urlencoded::from_str::<Vec<(String, String)>>(self.uri.query().unwrap_or(""))
@@ -177,5 +236,58 @@ impl HookContext {
     pub fn args<T: DeserializeOwned>(&self) -> Result<T, HttpError> {
         serde_urlencoded::from_str(self.uri.query().unwrap_or(""))
             .map_err(|e| HttpError::bad_request(format!("invalid query string: {e}")))
+    }
+
+    /// Whether the visitor's browser wants a web page rather than JSON.
+    pub fn wants_html(&self) -> bool {
+        self.header("accept")
+            .is_some_and(|a| a.contains("text/html"))
+    }
+}
+
+/// The visitor's address: the socket peer, or with `trusted` proxies in front the
+/// `X-Forwarded-For` entry the outermost trusted proxy wrote.
+pub(crate) fn client_ip(
+    peer: Option<SocketAddr>,
+    headers: &HeaderMap,
+    trusted: usize,
+) -> Option<IpAddr> {
+    let peer = peer.map(|p| p.ip().to_canonical());
+    if trusted == 0 {
+        return peer;
+    }
+    let hops: Vec<&str> = headers
+        .get_all("x-forwarded-for")
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|v| v.split(','))
+        .map(str::trim)
+        .collect();
+    hops.len()
+        .checked_sub(trusted)
+        .and_then(|i| hops.get(i))
+        .and_then(|hop| {
+            hop.parse::<IpAddr>()
+                .ok()
+                .or_else(|| hop.parse::<SocketAddr>().ok().map(|a| a.ip()))
+        })
+        .map(|ip| ip.to_canonical())
+        .or(peer)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn forwarded_for_only_counts_behind_trusted_proxies() {
+        let peer: SocketAddr = "10.0.0.1:99".parse().unwrap();
+        let mut h = HeaderMap::new();
+        h.insert("x-forwarded-for", "6.6.6.6, 1.2.3.4".parse().unwrap());
+        let ip = |n| client_ip(Some(peer), &h, n).unwrap().to_string();
+        assert_eq!(ip(0), "10.0.0.1");
+        assert_eq!(ip(1), "1.2.3.4", "6.6.6.6 was typed by the visitor");
+        assert_eq!(ip(2), "6.6.6.6");
+        assert_eq!(ip(3), "10.0.0.1");
     }
 }

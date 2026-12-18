@@ -39,7 +39,20 @@ pub fn request() -> HookContext {
 /// # Panics
 /// Outside a request; see [`request`].
 pub fn g() -> G {
-    request().g
+    request().g.clone()
+}
+
+/// Shared state added with `App::state(...)`, for use inside a handler or hook.
+///
+/// # Panics
+/// Outside a request, or when the app has no state of type `T` (like a missing Flask extension).
+pub fn state<T: Send + Sync + 'static>() -> std::sync::Arc<T> {
+    request().state::<T>().unwrap_or_else(|| {
+        panic!(
+            "no `{0}` in the app: add `.state(...)` with a `{0}` to App",
+            std::any::type_name::<T>()
+        )
+    })
 }
 
 /// Build a URL for an endpoint of the running app (like Flask's `url_for`).

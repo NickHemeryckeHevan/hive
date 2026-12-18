@@ -1,5 +1,6 @@
 use std::pin::Pin;
 use std::task::{Context, Poll};
+use std::time::Duration;
 
 use bytes::Bytes;
 use cookie::Cookie;
@@ -10,7 +11,7 @@ use http_body::{Body as HttpBody, Frame};
 use http_body_util::{BodyExt, Empty, Full, StreamBody, combinators::BoxBody};
 use serde::Serialize;
 
-use crate::error::HiveError;
+use crate::error::{HiveError, HttpError, abort};
 
 /// Unified HTTP body supporting both buffered `Bytes` and async streaming.
 pub struct Body {
@@ -53,15 +54,40 @@ impl Body {
     }
 
     /// Collect the full body into memory up to `max_bytes`.
-    pub async fn collect_bytes(mut self, max_bytes: usize) -> Result<Bytes, HiveError> {
+    pub async fn collect_bytes(self, max_bytes: usize) -> Result<Bytes, HiveError> {
+        self.collect_limited(max_bytes, None)
+            .await
+            .map_err(|e| HiveError::Http(e.message))
+    }
+
+    /// Collect the body: 413 above `max_bytes`, 408 after a pause longer than `idle`, 400 when
+    /// the connection breaks.
+    pub async fn collect_limited(
+        mut self,
+        max_bytes: usize,
+        idle: Option<Duration>,
+    ) -> Result<Bytes, HttpError> {
+        let too_large = || {
+            HttpError::payload_too_large(format!("request body exceeds limit of {max_bytes} bytes"))
+        };
+        if self.inner.size_hint().lower() > max_bytes as u64 {
+            return Err(too_large());
+        }
         let mut out = Vec::new();
-        while let Some(frame) = self.inner.frame().await {
-            let frame = frame.map_err(HiveError::Io)?;
+        loop {
+            let next = match idle {
+                Some(limit) => tokio::time::timeout(limit, self.inner.frame())
+                    .await
+                    .map_err(|_| abort(408, "the request body took too long"))?,
+                None => self.inner.frame().await,
+            };
+            let Some(frame) = next else { break };
+            let frame = frame.map_err(|e| {
+                HttpError::bad_request("the request body broke off").with_detail(e.to_string())
+            })?;
             if let Ok(data) = frame.into_data() {
                 if out.len().saturating_add(data.len()) > max_bytes {
-                    return Err(HiveError::Http(format!(
-                        "request body exceeds limit of {max_bytes} bytes"
-                    )));
+                    return Err(too_large());
                 }
                 out.extend_from_slice(&data);
             }

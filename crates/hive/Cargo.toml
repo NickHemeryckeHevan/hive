@@ -7,11 +7,12 @@ repository.workspace = true
 description = "A modular, Flask-inspired async Rust backend framework built on tokio and hyper"
 
 [features]
-default = ["macros", "sessions", "templates", "static-files", "testing"]
+default = ["macros", "sessions", "templates", "static-files", "websockets", "testing"]
 macros = ["dep:hive-macros"]
 sessions = ["dep:hive-session"]
 templates = ["dep:hive-templates", "sessions"]
 static-files = ["dep:hive-static"]
+websockets = ["dep:hive-ws"]
 testing = ["dep:hive-testing"]
 
 [dependencies]
@@ -20,9 +21,12 @@ hive-macros = { workspace = true, optional = true }
 hive-session = { workspace = true, optional = true }
 hive-templates = { workspace = true, optional = true }
 hive-static = { workspace = true, optional = true }
+hive-ws = { workspace = true, optional = true }
 hive-testing = { workspace = true, optional = true }
 
 [dev-dependencies]
 serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
+futures-util.workspace = true
+tokio-tungstenite = { workspace = true, features = ["connect"] }

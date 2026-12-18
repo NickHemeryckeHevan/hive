@@ -1,14 +1,16 @@
+use std::io::SeekFrom;
 use std::path::{Component as PathComponent, Path as StdPath, PathBuf};
 use std::sync::Arc;
-use std::time::UNIX_EPOCH;
+use std::time::SystemTime;
 
 use hive_core::{
-    App, Body, Component, HeaderMap, HeaderValue, Headers, HttpError, Method, Path, Response,
-    StatusCode,
+    App, Body, Component, HeaderMap, HttpError, Method, Path, Response, StatusCode, header,
 };
-use http::header;
 use tokio::fs;
+use tokio::io::{AsyncReadExt, AsyncSeekExt};
 use tokio_util::io::ReaderStream;
+
+const DEFAULT_CACHE: &str = "public, max-age=3600";
 
 /// Modular component mounting a static asset directory on a Hive [`App`].
 ///
@@ -17,7 +19,7 @@ pub struct StaticFiles {
     url_prefix: String,
     directory: PathBuf,
     endpoint: String,
-    cache_control: String,
+    cache_control: Option<String>,
 }
 
 impl StaticFiles {
@@ -26,7 +28,7 @@ impl StaticFiles {
             url_prefix: url_prefix.into(),
             directory: directory.into(),
             endpoint: "static".to_string(),
-            cache_control: "public, max-age=3600".to_string(),
+            cache_control: None,
         }
     }
 
@@ -35,8 +37,10 @@ impl StaticFiles {
         self
     }
 
+    /// The `Cache-Control` header. By default an hour, or `no-cache` with `DEBUG` on so edits
+    /// show at once.
     pub fn cache_control(mut self, value: impl Into<String>) -> Self {
-        self.cache_control = value.into();
+        self.cache_control = Some(value.into());
         self
     }
 }
@@ -46,179 +50,270 @@ impl Component for StaticFiles {
         let prefix = self.url_prefix.trim_end_matches('/');
         let rule = format!("{prefix}/<path:filename>");
         let root = Arc::new(self.directory);
-        let cache_control = Arc::new(self.cache_control);
+        let cache = Arc::new(self.cache_control.unwrap_or_else(|| {
+            let debug = app.config_ref().debug();
+            if debug { "no-cache" } else { DEFAULT_CACHE }.to_string()
+        }));
 
         app.add_route(
             rule,
             vec![Method::GET],
             self.endpoint,
-            move |Path(filename): Path<String>, Headers(headers): Headers| {
+            move |Path(filename): Path<String>| {
                 let root = Arc::clone(&root);
-                let cc = Arc::clone(&cache_control);
-                async move { send_from_directory_with_cache(&root, &filename, &headers, &cc).await }
+                let cache = Arc::clone(&cache);
+                async move {
+                    let file = find_in_directory(&root, &filename).await?;
+                    serve_file(&file, &cache).await
+                }
             },
         )
     }
 }
 
-/// Flask-style `send_from_directory(directory, filename)` with path-traversal protection,
-/// MIME type guessing, weak ETag / `304 Not Modified`, and async streaming.
+/// Send a file from a folder, like Flask's `send_from_directory(directory, filename)`: safe to
+/// use with a name from the URL, since it never leaves the folder. Answers as [`send_file`].
+///
+/// ```ignore
+/// #[get("/uploads/<path:name>")]
+/// async fn uploaded(name: String) -> Reply {
+///     send_from_directory("uploads", &name).await?
+/// }
+/// ```
 pub async fn send_from_directory(
     directory: impl AsRef<StdPath>,
     filename: &str,
-    request_headers: &HeaderMap,
 ) -> Result<Response, HttpError> {
-    send_from_directory_with_cache(
-        directory.as_ref(),
-        filename,
-        request_headers,
-        "public, max-age=3600",
-    )
-    .await
+    let file = find_in_directory(directory.as_ref(), filename).await?;
+    serve_file(&file, DEFAULT_CACHE).await
 }
 
-async fn send_from_directory_with_cache(
-    directory: &StdPath,
-    filename: &str,
-    request_headers: &HeaderMap,
-    cache_control: &str,
-) -> Result<Response, HttpError> {
-    if filename.contains('\0') {
-        return Err(HttpError::bad_request("invalid filename"));
-    }
+/// Send a file, like Flask's `send_file(path)`. It is streamed, and the browser can ask for a
+/// part of it (seeking in video, resuming a download) or whether its copy is still good.
+///
+/// Don't use this with a name that comes from the visitor: see [`send_from_directory`].
+pub async fn send_file(path: impl AsRef<StdPath>) -> Result<Response, HttpError> {
+    serve_file(path.as_ref(), DEFAULT_CACHE).await
+}
 
+fn missing<E>(_: E) -> HttpError {
+    HttpError::not_found("file not found")
+}
+
+async fn find_in_directory(directory: &StdPath, filename: &str) -> Result<PathBuf, HttpError> {
     let rel = StdPath::new(filename);
-    if rel.is_absolute() {
-        return Err(HttpError::not_found("file not found"));
+    let stays_inside = !filename.contains('\0')
+        && rel
+            .components()
+            .all(|c| matches!(c, PathComponent::Normal(_) | PathComponent::CurDir));
+    if !stays_inside {
+        return Err(missing(()));
     }
-    for comp in rel.components() {
-        match comp {
-            PathComponent::ParentDir | PathComponent::RootDir | PathComponent::Prefix(_) => {
-                return Err(HttpError::not_found("file not found"));
-            }
-            _ => {}
-        }
+    let root = fs::canonicalize(directory).await.map_err(missing)?;
+    // Follows symlinks, so check where we end up.
+    let file = fs::canonicalize(root.join(rel)).await.map_err(missing)?;
+    if !file.starts_with(&root) {
+        return Err(missing(()));
     }
+    Ok(file)
+}
 
-    let canonical_root = fs::canonicalize(directory)
-        .await
-        .map_err(|_| HttpError::not_found("static directory not found"))?;
-
-    let candidate = canonical_root.join(rel);
-    let canonical_file = fs::canonicalize(&candidate)
-        .await
-        .map_err(|_| HttpError::not_found("file not found"))?;
-
-    if !canonical_file.starts_with(&canonical_root) {
-        return Err(HttpError::not_found("file not found"));
-    }
-
-    let meta = fs::metadata(&canonical_file)
-        .await
-        .map_err(|_| HttpError::not_found("file not found"))?;
+async fn serve_file(path: &StdPath, cache_control: &str) -> Result<Response, HttpError> {
+    let mut file = fs::File::open(path).await.map_err(missing)?;
+    let meta = file.metadata().await?;
     if !meta.is_file() {
-        return Err(HttpError::not_found("file not found"));
+        return Err(missing(()));
+    }
+    let len = meta.len();
+    let modified = meta.modified().unwrap_or(SystemTime::UNIX_EPOCH);
+    let nanos = modified
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    let etag = format!("W/\"{len:x}-{nanos:x}\"");
+    let last_modified = httpdate::fmt_http_date(modified);
+
+    let base = |status| {
+        Response::empty(status)
+            .header(header::ETAG, etag.clone())
+            .header(header::LAST_MODIFIED, last_modified.clone())
+            .header(header::CACHE_CONTROL, cache_control)
+            .header(header::ACCEPT_RANGES, "bytes")
+    };
+
+    let request = hive_core::try_request();
+    let no_headers = HeaderMap::new();
+    let headers = request.as_ref().map_or(&no_headers, |r| &r.headers);
+
+    if not_modified(headers, &etag, modified) {
+        return Ok(base(StatusCode::NOT_MODIFIED));
     }
 
-    let mtime_secs = meta
-        .modified()
-        .ok()
-        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
-    let etag = format!("W/\"{}-{}\"", meta.len(), mtime_secs);
-
-    if let Some(inm) = request_headers
-        .get(header::IF_NONE_MATCH)
-        .and_then(|v| v.to_str().ok())
-        && inm.trim() == etag
-    {
-        let mut resp = Response::empty(StatusCode::NOT_MODIFIED);
-        if let Ok(val) = HeaderValue::from_str(&etag) {
-            resp.headers_mut().insert(header::ETAG, val);
+    let (status, start, size) = match wanted_range(headers, len, &last_modified) {
+        Range::All => (StatusCode::OK, 0, len),
+        Range::Part(start, size) => (StatusCode::PARTIAL_CONTENT, start, size),
+        Range::Impossible => {
+            return Ok(base(StatusCode::RANGE_NOT_SATISFIABLE)
+                .header(header::CONTENT_RANGE, format!("bytes */{len}")));
         }
-        return Ok(resp);
+    };
+    if start > 0 {
+        file.seek(SeekFrom::Start(start)).await?;
     }
 
-    let file = fs::File::open(&canonical_file)
-        .await
-        .map_err(|_| HttpError::not_found("file not found"))?;
-    let stream = ReaderStream::new(file);
-    let mime = mime_guess::from_path(&canonical_file).first_or_octet_stream();
-
-    let mut resp = Response::new(Body::from_stream(stream));
-    if let Ok(ct) = HeaderValue::from_str(mime.as_ref()) {
-        resp.headers_mut().insert(header::CONTENT_TYPE, ct);
+    let mime = mime_guess::from_path(path).first_or_octet_stream();
+    let mime = match mime.type_().as_str() {
+        "text" => format!("{mime}; charset=utf-8"),
+        _ => mime.to_string(),
+    };
+    let mut resp = Response::new(Body::from_stream(ReaderStream::new(file.take(size))));
+    *resp.headers_mut() = base(status).headers().clone();
+    let mut resp = resp
+        .with_status(status)
+        .header(header::CONTENT_TYPE, mime)
+        .header(header::CONTENT_LENGTH, size);
+    if status == StatusCode::PARTIAL_CONTENT {
+        let range = format!("bytes {start}-{}/{len}", start + size - 1);
+        resp.set_header(header::CONTENT_RANGE, range);
     }
-    if let Ok(cl) = HeaderValue::from_str(&meta.len().to_string()) {
-        resp.headers_mut().insert(header::CONTENT_LENGTH, cl);
-    }
-    if let Ok(et) = HeaderValue::from_str(&etag) {
-        resp.headers_mut().insert(header::ETAG, et);
-    }
-    if let Ok(cc) = HeaderValue::from_str(cache_control) {
-        resp.headers_mut().insert(header::CACHE_CONTROL, cc);
-    }
-
     Ok(resp)
+}
+
+/// Whether the copy the browser has is still good.
+fn not_modified(headers: &HeaderMap, etag: &str, modified: SystemTime) -> bool {
+    let text = |name| headers.get(name).and_then(|v| v.to_str().ok());
+    if let Some(known) = text(header::IF_NONE_MATCH) {
+        let opaque = |tag: &str| tag.trim().trim_start_matches("W/").to_string();
+        return known
+            .split(',')
+            .any(|tag| tag.trim() == "*" || opaque(tag) == opaque(etag));
+    }
+    let since = text(header::IF_MODIFIED_SINCE).and_then(|v| httpdate::parse_http_date(v).ok());
+    let secs = |t: SystemTime| {
+        t.duration_since(SystemTime::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs())
+    };
+    since.is_some_and(|since| secs(modified) <= secs(since))
+}
+
+#[derive(Debug, PartialEq)]
+enum Range {
+    All,
+    /// Start and size.
+    Part(u64, u64),
+    Impossible,
+}
+
+/// Reads `Range: bytes=0-99`, `bytes=100-` and `bytes=-100`. Anything else, such as several
+/// ranges at once, gets the whole file, which is always allowed.
+fn wanted_range(headers: &HeaderMap, len: u64, last_modified: &str) -> Range {
+    let text = |name| headers.get(name).and_then(|v| v.to_str().ok());
+    // `If-Range`: only a part if the file is still the one the browser has the rest of.
+    if text(header::IF_RANGE).is_some_and(|v| v != last_modified) {
+        return Range::All;
+    }
+    let Some((from, to)) = text(header::RANGE)
+        .and_then(|v| v.strip_prefix("bytes="))
+        .and_then(|v| v.split_once('-'))
+    else {
+        return Range::All;
+    };
+    let (from, to) = (from.trim(), to.trim());
+    let (start, end) = match (from.parse::<u64>(), to.parse::<u64>()) {
+        (Ok(start), Ok(end)) if start <= end => (start, end.min(len.saturating_sub(1))),
+        (Ok(start), Err(_)) if to.is_empty() => (start, len.saturating_sub(1)),
+        (Err(_), Ok(last)) if from.is_empty() => match last {
+            0 => return Range::Impossible,
+            _ => (len.saturating_sub(last), len.saturating_sub(1)),
+        },
+        _ => return Range::All,
+    };
+    if start >= len {
+        return Range::Impossible;
+    }
+    Range::Part(start, end - start + 1)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    #[test]
+    fn ranges() {
+        let range = |raw: &str, len| {
+            let mut h = HeaderMap::new();
+            h.insert(header::RANGE, raw.parse().unwrap());
+            wanted_range(&h, len, "")
+        };
+        assert_eq!(range("bytes=0-1", 10), Range::Part(0, 2));
+        assert_eq!(range("bytes=4-", 10), Range::Part(4, 6));
+        assert_eq!(range("bytes=4-99", 10), Range::Part(4, 6));
+        assert_eq!(range("bytes=-3", 10), Range::Part(7, 3));
+        assert_eq!(range("bytes=-99", 10), Range::Part(0, 10));
+        assert_eq!(range("bytes=10-", 10), Range::Impossible);
+        assert_eq!(range("bytes=0-", 0), Range::Impossible);
+        assert_eq!(range("bytes=0-1,4-5", 10), Range::All);
+        assert_eq!(range("bytes=5-1", 10), Range::All);
+        assert_eq!(range("lines=1-2", 10), Range::All);
+    }
+
     #[tokio::test]
-    async fn serves_static_file_and_blocks_traversal() {
+    async fn serves_static_files_safely() {
         let dir = std::env::temp_dir().join(format!("hive_static_test_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("app.css"), "body { color: #111; }").unwrap();
+        std::fs::create_dir_all(dir.join("public")).unwrap();
+        std::fs::write(dir.join("public/app.css"), "body { color: #111; }").unwrap();
+        std::fs::write(dir.join("secret.txt"), "secret").unwrap();
 
         let app = App::new()
-            .with(StaticFiles::new("/static", &dir))
+            .manual_routes()
+            .with(StaticFiles::new("/static", dir.join("public")))
             .build()
             .unwrap();
+        let get = async |path: &str, headers: &[(&str, &str)]| {
+            let mut req = http::Request::builder().uri(path);
+            for (k, v) in headers {
+                req = req.header(*k, *v);
+            }
+            let resp = app
+                .handle_http_request(req.body(Body::empty()).unwrap())
+                .await;
+            let (status, headers) = (resp.status().as_u16(), resp.headers().clone());
+            let body = resp.into_body().collect_bytes(1 << 20).await.unwrap();
+            let text = String::from_utf8(body.to_vec()).unwrap();
+            (status, headers, text)
+        };
 
-        let req = http::Request::builder()
-            .method(Method::GET)
-            .uri("/static/app.css")
-            .body(Body::empty())
-            .unwrap();
-        let resp = app.handle_http_request(req).await;
-        assert_eq!(resp.status(), StatusCode::OK);
-        assert_eq!(
-            resp.headers().get(header::CONTENT_TYPE).unwrap(),
-            "text/css"
-        );
-        let etag = resp
-            .headers()
-            .get(header::ETAG)
-            .unwrap()
-            .to_str()
-            .unwrap()
-            .to_string();
-        let bytes = resp.into_body().collect_bytes(1024 * 1024).await.unwrap();
-        assert_eq!(bytes, "body { color: #111; }");
+        let (status, headers, body) = get("/static/app.css", &[]).await;
+        assert_eq!((status, body.as_str()), (200, "body { color: #111; }"));
+        assert_eq!(headers[header::CONTENT_TYPE], "text/css; charset=utf-8");
+        let etag = headers[header::ETAG].to_str().unwrap();
+        let date = headers[header::LAST_MODIFIED].to_str().unwrap();
 
-        // 304 Not Modified on matching If-None-Match
-        let req304 = http::Request::builder()
-            .method(Method::GET)
-            .uri("/static/app.css")
-            .header(header::IF_NONE_MATCH, etag)
-            .body(Body::empty())
-            .unwrap();
-        let resp304 = app.handle_http_request(req304).await;
-        assert_eq!(resp304.status(), StatusCode::NOT_MODIFIED);
+        for (name, value) in [("if-none-match", etag), ("if-modified-since", date)] {
+            let (status, _, body) = get("/static/app.css", &[(name, value)]).await;
+            assert_eq!((status, body.as_str()), (304, ""), "{name}");
+        }
 
-        // Traversal attempt blocked
-        let req_bad = http::Request::builder()
-            .method(Method::GET)
-            .uri("/static/../etc/passwd")
-            .body(Body::empty())
-            .unwrap();
-        let resp_bad = app.handle_http_request(req_bad).await;
-        assert_eq!(resp_bad.status(), StatusCode::NOT_FOUND);
+        let (status, headers, body) = get(
+            "/static/app.css",
+            &[("range", "bytes=0-3"), ("if-range", date)],
+        )
+        .await;
+        assert_eq!((status, body.as_str()), (206, "body"));
+        assert_eq!(headers[header::CONTENT_RANGE], "bytes 0-3/21");
+        assert_eq!(headers[header::CONTENT_LENGTH], "4");
+        let (status, _, _) = get("/static/app.css", &[("range", "bytes=99-")]).await;
+        assert_eq!(status, 416);
 
+        for path in [
+            "/static/../secret.txt",
+            "/static/%2e%2e/secret.txt",
+            "/static/..%2fsecret.txt",
+            "/static//etc/passwd",
+            "/static/",
+        ] {
+            assert_eq!(get(path, &[]).await.0, 404, "{path}");
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

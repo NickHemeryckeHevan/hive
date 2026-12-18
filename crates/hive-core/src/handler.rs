@@ -182,17 +182,19 @@ pub fn type_id_of<T: 'static>(_: &T) -> std::any::TypeId {
     std::any::TypeId::of::<T>()
 }
 
-/// Look up the macro route of handler function `F` (as passed to `.route(handler)`).
-pub(crate) fn macro_route_of<F: 'static>() -> Result<RouteSpec, String> {
+/// The macro routes of handler function `F` (as passed to `.route(handler)`).
+pub(crate) fn macro_routes_of<F: 'static>() -> Result<Vec<RouteSpec>, String> {
     let want = std::any::TypeId::of::<F>();
-    crate::auto::routes()
-        .find(|r| (r.id)() == want)
+    let specs: Vec<RouteSpec> = crate::auto::routes()
+        .filter(|r| (r.id)() == want)
         .map(|r| (r.make)())
-        .ok_or_else(|| {
-            format!(
-                "`.route({})` needs a function with a route attribute like #[get(\"/\")]; \
-                 for a closure use `.add_route(...)` or `.get(...)`",
-                std::any::type_name::<F>()
-            )
-        })
+        .collect();
+    if specs.is_empty() {
+        return Err(format!(
+            "`.route({})` needs a function with a route attribute like #[get(\"/\")]; \
+             for a closure use `.add_route(...)` or `.get(...)`",
+            std::any::type_name::<F>()
+        ));
+    }
+    Ok(specs)
 }

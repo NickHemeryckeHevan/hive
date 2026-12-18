@@ -2,21 +2,26 @@ pub mod app;
 pub mod auto;
 pub mod blueprint;
 pub mod context;
+pub mod csrf;
 pub mod current;
 pub mod error;
 pub mod extract;
 pub mod handler;
 pub mod hooks;
+mod lifecycle;
 pub mod request;
 pub mod response;
 pub mod router;
+mod server;
+pub mod upload;
 
 pub use app::{App, AppInner, CompiledApp, Component};
 pub use auto::{AutoHook, AutoHookKind, AutoRoute};
 pub use blueprint::Blueprint;
 pub use context::{Config, Cookies, G, State, TypeMap};
-pub use current::{g, request, try_request, url_for};
-pub use error::{HiveError, HttpError, abort};
+pub use csrf::{CsrfProtect, is_cross_origin};
+pub use current::{g, request, state, try_request, url_for};
+pub use error::{HiveError, HttpError, OrAbort, abort};
 pub use extract::{
     BoxFuture, Form, FromRequest, FromRequestParts, Headers, Path, PathParams, Query,
 };
@@ -25,12 +30,13 @@ pub use handler::{
 };
 pub use hooks::{
     IntoAfterResult, IntoBeforeResult, after_hook_from_fn, before_hook_from_fn,
-    error_handler_from_fn,
+    error_handler_from_fn, teardown_hook_from_fn,
 };
-pub use http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, Uri};
-pub use request::{HookContext, Request, RequestParts};
+pub use http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, Uri, header};
+pub use request::{HookContext, PeerAddr, Request, RequestInfo, RequestParts};
 pub use response::{Body, Html, IntoResponse, Json, Redirect, Response, jsonify, redirect};
 pub use router::{ConverterKind, EndpointRegistry, RouteInfo, RoutePattern, UrlFor};
+pub use upload::{Files, UploadedFile};
 
 // Used by the macros' expansions; not part of the public API.
 #[doc(hidden)]

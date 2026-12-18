@@ -1,12 +1,14 @@
 use std::collections::HashMap;
-use std::sync::{Arc, RwLock};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use cookie::{Cookie, SameSite, time::Duration as CookieDuration};
 use hive_core::{
-    App, BoxFuture, Component, FromRequestParts, HookContext, HttpError, RequestParts,
+    App, BoxFuture, Component, Config, CsrfProtect, FromRequestParts, HeaderValue, HookContext,
+    HttpError, RequestParts, Response, header,
 };
 use hmac::{Hmac, Mac};
 use serde::de::DeserializeOwned;
@@ -14,8 +16,18 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::Sha256;
 use subtle::ConstantTimeEq;
+use uuid::Uuid;
 
 type HmacSha256 = Hmac<Sha256>;
+
+mod store;
+
+pub use store::{FileStore, MemoryStore, SessionData, SessionStore};
+
+/// In the cookie of a server-side session: the id of the stored data.
+const ID_KEY: &str = "_sid";
+/// Browsers drop cookies above this size (name and value together).
+const MAX_COOKIE: usize = 4093;
 
 const FLASHES_KEY: &str = "_flashes";
 
@@ -24,20 +36,6 @@ const FLASHES_KEY: &str = "_flashes";
 pub struct FlashMessage {
     pub category: String,
     pub message: String,
-}
-
-/// Pluggable async session store trait for future server-side backends (Redis, SQL, Turso, etc.).
-pub trait SessionStore: Send + Sync + 'static {
-    fn load<'a>(
-        &'a self,
-        id: &'a str,
-    ) -> BoxFuture<'a, Result<Option<HashMap<String, Value>>, HttpError>>;
-    fn save<'a>(
-        &'a self,
-        id: &'a str,
-        data: &'a HashMap<String, Value>,
-    ) -> BoxFuture<'a, Result<(), HttpError>>;
-    fn delete<'a>(&'a self, id: &'a str) -> BoxFuture<'a, Result<(), HttpError>>;
 }
 
 /// ItsDangerous-inspired timestamped HMAC-SHA256 cookie signer with secret key rotation.
@@ -131,19 +129,34 @@ fn now_unix_secs() -> u64 {
         .unwrap_or(0)
 }
 
-/// Configuration component for Hive's signed cookie sessions.
+/// Sessions, like Flask's `session`. Register via `App::new().with(SessionConfig::default())`.
 ///
-/// Register via `App::new().with(SessionConfig::new("my-secret-key"))`.
+/// The data is kept in a signed cookie: visitors can read it, but not change it, and it must stay
+/// under 4 KB. With [`store`](Self::store) it stays on the server instead.
+///
+/// Sessions also switch on [`CsrfProtect`], so other sites can't act in the visitor's name.
 #[derive(Clone)]
 pub struct SessionConfig {
+    /// Empty: use the config value `SECRET_KEY` or the environment variable `HIVE_SECRET_KEY`.
     pub secret_key: String,
     pub fallback_keys: Vec<String>,
     pub cookie_name: String,
     pub path: String,
     pub http_only: bool,
+    /// Only send the cookie over https. Switch this on for a site that runs on https.
     pub secure: bool,
     pub same_site: SameSite,
     pub max_age_secs: Option<u64>,
+    csrf: bool,
+    store: Option<Arc<dyn SessionStore>>,
+}
+
+/// Takes the secret from the config value `SECRET_KEY` or the environment variable
+/// `HIVE_SECRET_KEY`. With `DEBUG` on it may be missing; a random one is used then.
+impl Default for SessionConfig {
+    fn default() -> Self {
+        Self::new("")
+    }
 }
 
 impl SessionConfig {
@@ -157,7 +170,24 @@ impl SessionConfig {
             secure: false,
             same_site: SameSite::Lax,
             max_age_secs: Some(31 * 24 * 60 * 60),
+            csrf: true,
+            store: None,
         }
+    }
+
+    /// Keep the data on the server; the cookie then only holds an id. For data that is large or
+    /// that visitors must not read, and so that logging out ends the session everywhere.
+    ///
+    /// [`MemoryStore`] forgets everything on restart, [`FileStore`] does not.
+    pub fn store(mut self, store: impl SessionStore) -> Self {
+        self.store = Some(Arc::new(store));
+        self
+    }
+
+    /// `csrf(false)` switches off the [`CsrfProtect`] that comes with sessions.
+    pub fn csrf(mut self, on: bool) -> Self {
+        self.csrf = on;
+        self
     }
 
     pub fn cookie_name(mut self, name: impl Into<String>) -> Self {
@@ -206,79 +236,183 @@ impl SessionConfig {
 }
 
 impl Component for SessionConfig {
-    fn register(self, app: App) -> App {
+    fn register(mut self, mut app: App) -> App {
+        if self.secret_key.is_empty() {
+            self.secret_key = match secret_from_config(app.config_ref()) {
+                Ok(key) => key,
+                Err(message) => return app.fail(message),
+            };
+        }
+        if self.csrf {
+            app = app.with(CsrfProtect);
+        }
+
         let signer = Arc::new(
             CookieSigner::new(&self.secret_key)
                 .with_fallback_keys(self.fallback_keys.clone())
                 .with_max_age_secs(self.max_age_secs),
         );
-        let cfg_before = self.clone();
-        let signer_before = Arc::clone(&signer);
-        let cfg_after = self.clone();
-        let signer_after = Arc::clone(&signer);
+        let open = Arc::new((self.clone(), Arc::clone(&signer)));
+        let close = Arc::clone(&open);
 
         app.state(self)
             .state(signer)
             .before_request(move |ctx: HookContext| {
-                let cfg = cfg_before.clone();
-                let signer = Arc::clone(&signer_before);
+                let cfg = Arc::clone(&open);
                 async move {
-                    let initial = ctx
-                        .cookies
-                        .get(&cfg.cookie_name)
-                        .and_then(|raw| signer.verify(raw))
-                        .unwrap_or_default();
-                    let session = Session::from_map(initial);
+                    let session = cfg.0.open(&cfg.1, &ctx).await?;
                     ctx.extensions.insert(session);
                     Ok(None)
                 }
             })
             .after_request(move |ctx: HookContext, resp| {
-                let cfg = cfg_after.clone();
-                let signer = Arc::clone(&signer_after);
+                let cfg = Arc::clone(&close);
                 async move {
-                    if let Some(session) = ctx.extensions.get::<Session>() {
-                        if session.is_cleared() {
-                            ctx.cookies.remove(cfg.cookie_name.clone());
-                        } else if session.is_dirty() {
-                            let data = session.snapshot();
-                            let token = signer.sign(&data)?;
-                            ctx.cookies.add(cfg.build_cookie(token));
-                        }
+                    match ctx.extensions.get::<Session>() {
+                        Some(session) => cfg.0.close(&cfg.1, &ctx, &session, resp).await,
+                        None => Ok(resp),
                     }
-                    Ok(resp)
                 }
             })
     }
 }
 
-#[derive(Default)]
-struct SessionInner {
-    data: HashMap<String, Value>,
-    dirty: bool,
-    cleared: bool,
+fn secret_from_config(config: &Config) -> Result<String, &'static str> {
+    let key = config
+        .secret_key()
+        .map(str::to_string)
+        .or_else(|| std::env::var("HIVE_SECRET_KEY").ok())
+        .filter(|key| !key.is_empty());
+    match key {
+        Some(key) => Ok(key),
+        None if config.debug() => {
+            tracing::warn!("no SECRET_KEY set: using a random one, so a restart logs everyone out");
+            Ok(format!("{}{}", Uuid::new_v4(), Uuid::new_v4()))
+        }
+        None => Err(
+            "sessions need a secret key: set the environment variable HIVE_SECRET_KEY (make one \
+             with `openssl rand -hex 32`), or HIVE_DEBUG=1 while developing",
+        ),
+    }
 }
 
-/// Request-scoped signed cookie session extractor (analogous to Flask's `flask.session`).
+impl SessionConfig {
+    async fn open(&self, signer: &CookieSigner, ctx: &HookContext) -> Result<Session, HttpError> {
+        let cookie = ctx.cookies.get(&self.cookie_name);
+        let data = cookie
+            .and_then(|raw| signer.verify(raw))
+            .unwrap_or_default();
+        let Some(store) = &self.store else {
+            return Ok(Session::from_map(data));
+        };
+        let Some(id) = data.get(ID_KEY).and_then(Value::as_str) else {
+            return Ok(Session::default());
+        };
+        // An id the store doesn't know (expired, logged out) is never used again.
+        Ok(match store.load(id).await? {
+            Some(data) => {
+                let session = Session::from_map(data);
+                session.write().stored_id = Some(id.to_string());
+                session
+            }
+            None => Session::default(),
+        })
+    }
+
+    async fn close(
+        &self,
+        signer: &CookieSigner,
+        ctx: &HookContext,
+        session: &Session,
+        mut resp: Response,
+    ) -> Result<Response, HttpError> {
+        if session.accessed.load(Ordering::Relaxed) {
+            // The page depends on who asks: caches must not hand it to others.
+            resp = resp.append_header(header::VARY, HeaderValue::from_static("Cookie"));
+        }
+        let (data, old_id, renew) = {
+            let inner = session.read();
+            if !inner.dirty {
+                return Ok(resp);
+            }
+            (inner.data.clone(), inner.stored_id.clone(), inner.renew_id)
+        };
+
+        if let (Some(store), Some(id)) = (&self.store, &old_id)
+            && (renew || data.is_empty())
+        {
+            store.delete(id).await?;
+        }
+        if data.is_empty() {
+            if ctx.cookies.get(&self.cookie_name).is_some() {
+                // Same path as when it was set, otherwise the browser keeps it.
+                ctx.cookies.remove_cookie(self.build_cookie(String::new()));
+            }
+            return Ok(resp);
+        }
+
+        let token = match &self.store {
+            None => signer.sign(&data)?,
+            Some(store) => {
+                let id = old_id
+                    .filter(|_| !renew)
+                    .unwrap_or_else(|| Uuid::new_v4().to_string());
+                let keep = self.max_age_secs.map(Duration::from_secs);
+                store.save(&id, &data, keep).await?;
+                signer.sign(&SessionData::from([(
+                    ID_KEY.to_string(),
+                    Value::String(id),
+                )]))?
+            }
+        };
+        if self.cookie_name.len() + token.len() > MAX_COOKIE {
+            tracing::warn!(
+                "the session cookie is {} bytes; browsers drop it above {MAX_COOKIE}. Keep less in \
+                 the session, or keep it on the server: `.store(MemoryStore::new())`",
+                token.len()
+            );
+        }
+        ctx.cookies.add(self.build_cookie(token));
+        Ok(resp)
+    }
+}
+
+#[derive(Default)]
+struct SessionInner {
+    data: SessionData,
+    dirty: bool,
+    cleared: bool,
+    /// Where a server-side session is stored.
+    stored_id: Option<String>,
+    /// Store it under a new id from now on.
+    renew_id: bool,
+}
+
+/// Request-scoped session (analogous to Flask's `flask.session`). Get it with `session()`.
 #[derive(Clone, Default)]
 pub struct Session {
     inner: Arc<RwLock<SessionInner>>,
+    accessed: Arc<AtomicBool>,
 }
 
 impl Session {
-    pub fn from_map(data: HashMap<String, Value>) -> Self {
-        Self {
-            inner: Arc::new(RwLock::new(SessionInner {
-                data,
-                dirty: false,
-                cleared: false,
-            })),
-        }
+    pub fn from_map(data: SessionData) -> Self {
+        let session = Self::default();
+        session.write().data = data;
+        session
+    }
+
+    fn read(&self) -> RwLockReadGuard<'_, SessionInner> {
+        self.inner.read().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn write(&self) -> RwLockWriteGuard<'_, SessionInner> {
+        self.inner.write().unwrap_or_else(PoisonError::into_inner)
     }
 
     pub fn get<T: DeserializeOwned>(&self, key: &str) -> Option<T> {
-        let guard = self.inner.read().ok()?;
-        let val = guard.data.get(key)?.clone();
+        self.accessed.store(true, Ordering::Relaxed);
+        let val = self.read().data.get(key)?.clone();
         serde_json::from_value(val).ok()
     }
 
@@ -289,64 +423,67 @@ impl Session {
     pub fn set<T: Serialize>(&self, key: impl Into<String>, value: T) -> Result<(), HttpError> {
         let json_val = serde_json::to_value(value)
             .map_err(|e| HttpError::internal(format!("session value serialize error: {e}")))?;
-        if let Ok(mut guard) = self.inner.write() {
-            guard.data.insert(key.into(), json_val);
-            guard.dirty = true;
-            guard.cleared = false;
-        }
+        let mut inner = self.write();
+        inner.data.insert(key.into(), json_val);
+        inner.dirty = true;
+        inner.cleared = false;
         Ok(())
     }
 
     pub fn remove(&self, key: &str) -> Option<Value> {
-        let mut guard = self.inner.write().ok()?;
-        let removed = guard.data.remove(key);
-        if removed.is_some() {
-            guard.dirty = true;
-        }
+        let mut inner = self.write();
+        let removed = inner.data.remove(key);
+        inner.dirty |= removed.is_some();
         removed
     }
 
+    /// Forget everything, for logging out.
     pub fn clear(&self) {
-        if let Ok(mut guard) = self.inner.write() {
-            guard.data.clear();
-            guard.dirty = true;
-            guard.cleared = true;
-        }
+        let mut inner = self.write();
+        inner.data.clear();
+        inner.dirty = true;
+        inner.cleared = true;
+        inner.renew_id = true;
+    }
+
+    /// Keep the data but give a server-side session a new id. Do this when someone logs in, so
+    /// an id that leaked before is worthless.
+    pub fn regenerate(&self) {
+        let mut inner = self.write();
+        inner.dirty = true;
+        inner.renew_id = true;
     }
 
     pub fn is_dirty(&self) -> bool {
-        self.inner.read().map(|g| g.dirty).unwrap_or(false)
+        self.read().dirty
     }
 
     pub fn is_cleared(&self) -> bool {
-        self.inner.read().map(|g| g.cleared).unwrap_or(false)
+        self.read().cleared
     }
 
-    pub fn snapshot(&self) -> HashMap<String, Value> {
-        self.inner
-            .read()
-            .map(|g| g.data.clone())
-            .unwrap_or_default()
+    pub fn snapshot(&self) -> SessionData {
+        self.accessed.store(true, Ordering::Relaxed);
+        self.read().data.clone()
     }
 
     /// Push a Flask-style flash message into the session (`flash(category, message)`).
     pub fn flash(&self, category: impl Into<String>, message: impl Into<String>) {
-        if let Ok(mut guard) = self.inner.write() {
-            let mut flashes: Vec<FlashMessage> = guard
-                .data
-                .get(FLASHES_KEY)
-                .and_then(|v| serde_json::from_value(v.clone()).ok())
-                .unwrap_or_default();
-            flashes.push(FlashMessage {
-                category: category.into(),
-                message: message.into(),
-            });
-            if let Ok(val) = serde_json::to_value(flashes) {
-                guard.data.insert(FLASHES_KEY.to_string(), val);
-                guard.dirty = true;
-                guard.cleared = false;
+        let mut inner = self.write();
+        let message = serde_json::json!({
+            "category": category.into(),
+            "message": message.into(),
+        });
+        match inner.data.get_mut(FLASHES_KEY) {
+            Some(Value::Array(list)) => list.push(message),
+            _ => {
+                inner
+                    .data
+                    .insert(FLASHES_KEY.to_string(), Value::Array(vec![message]));
             }
         }
+        inner.dirty = true;
+        inner.cleared = false;
     }
 
     /// Convenience flash with default `"message"` category.
@@ -356,14 +493,13 @@ impl Session {
 
     /// Consume and return all flashed messages (analogous to Flask's `get_flashed_messages()`).
     pub fn take_flashed_messages(&self) -> Vec<FlashMessage> {
-        let Ok(mut guard) = self.inner.write() else {
+        self.accessed.store(true, Ordering::Relaxed);
+        let mut inner = self.write();
+        let Some(raw) = inner.data.remove(FLASHES_KEY) else {
             return Vec::new();
         };
-        let Some(raw) = guard.data.remove(FLASHES_KEY) else {
-            return Vec::new();
-        };
-        guard.dirty = true;
-        serde_json::from_value::<Vec<FlashMessage>>(raw).unwrap_or_default()
+        inner.dirty = true;
+        serde_json::from_value(raw).unwrap_or_default()
     }
 }
 

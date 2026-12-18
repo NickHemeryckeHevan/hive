@@ -1,5 +1,6 @@
 //! Flask-style attribute macros for Hive: `#[get]`, `#[post]`, `#[route]`, …,
-//! `#[before_request]`, `#[after_request]` and `#[errorhandler]`.
+//! `#[websocket]`, `#[before_request]`, `#[after_request]`, `#[teardown_request]` and
+//! `#[errorhandler]`.
 //!
 //! What they do on top of plain functions:
 //! - **Route values as arguments**: in `#[get("/users/<int:id>")]`, an argument named `id`
@@ -242,109 +243,185 @@ fn looks_like_url_value(ty: &Type) -> bool {
     }
 }
 
-fn expand_route(
+/// Whether another route attribute follows on the same function (`#[get("/")] #[get("/home")]`).
+fn has_more_routes(func: &ItemFn) -> bool {
+    const ROUTES: &[&str] = &[
+        "route",
+        "get",
+        "post",
+        "put",
+        "delete",
+        "patch",
+        "head",
+        "websocket",
+    ];
+    func.attrs.iter().any(|attr| {
+        attr.path()
+            .segments
+            .last()
+            .is_some_and(|seg| ROUTES.contains(&seg.ident.to_string().as_str()))
+    })
+}
+
+/// How the generated wrapper fills the arguments of a handler.
+struct BoundArgs {
+    /// Extractor arguments the wrapper takes, in order.
+    wrapper_args: Vec<TokenStream2>,
+    /// `let __hive_a0: i64 = __hive_path.get("id")?;`
+    path_lets: Vec<TokenStream2>,
+    /// What the wrapper passes to the handler, in order.
+    call_args: Vec<syn::Ident>,
+    /// The argument that takes the open connection of a `#[websocket]` handler.
+    socket: Option<syn::Ident>,
+}
+
+/// Arguments named like a route value (`id` for `<int:id>`) are filled from the URL, the others
+/// are extractors.
+fn bind_args(rule: &LitStr, func: &ItemFn, websocket: bool) -> syn::Result<BoundArgs> {
+    let params = rule_param_names(&rule.value());
+    let mut bound = BoundArgs {
+        wrapper_args: Vec::new(),
+        path_lets: Vec::new(),
+        call_args: Vec::new(),
+        socket: None,
+    };
+
+    for (i, input) in func.sig.inputs.iter().enumerate() {
+        let FnArg::Typed(arg) = input else {
+            return Err(syn::Error::new_spanned(
+                input,
+                "route handlers can't take `self`",
+            ));
+        };
+        let ty = &arg.ty;
+        let local = format_ident!("__hive_a{}", i);
+        let name = match arg.pat.as_ref() {
+            Pat::Ident(pi) => Some(pi.ident.to_string()),
+            _ => None,
+        };
+        let is_socket = matches!(ty.as_ref(), Type::Path(tp)
+            if tp.path.segments.last().is_some_and(|seg| seg.ident == "WebSocket"));
+
+        match name {
+            Some(name) if params.contains(&name) => {
+                bound
+                    .path_lets
+                    .push(quote! { let #local: #ty = __hive_path.get::<#ty>(#name)?; });
+            }
+            Some(name) if looks_like_url_value(ty) => {
+                let mut known: Vec<_> = params.iter().map(|p| format!("`{p}`")).collect();
+                known.sort();
+                let hint = if known.is_empty() {
+                    "the rule has no values".to_string()
+                } else {
+                    format!("the rule has {}", known.join(", "))
+                };
+                return Err(syn::Error::new_spanned(
+                    &arg.pat,
+                    format!(
+                        "`{name}` is not a value in the URL rule \"{}\" ({hint}); name the argument \
+                         like the `<...>` part, or use an extractor such as `Query<T>`",
+                        rule.value()
+                    ),
+                ));
+            }
+            _ if is_socket && websocket => bound.socket = Some(local.clone()),
+            _ if is_socket => {
+                return Err(syn::Error::new_spanned(
+                    ty,
+                    "a `WebSocket` argument needs #[websocket(\"/path\")]",
+                ));
+            }
+            _ => bound.wrapper_args.push(quote! { #local: #ty }),
+        }
+        bound.call_args.push(local);
+    }
+    Ok(bound)
+}
+
+struct Route {
     rule: LitStr,
     methods: Vec<String>,
     endpoint: Option<LitStr>,
     blueprint: Option<String>,
-    mut func: ItemFn,
-) -> TokenStream2 {
+    websocket: bool,
+}
+
+fn expand_route(route: Route, mut func: ItemFn) -> syn::Result<TokenStream2> {
+    let rule = &route.rule;
     if func.sig.asyncness.is_none() {
-        return syn::Error::new_spanned(func.sig.fn_token, "route handlers must be `async fn`")
-            .to_compile_error();
+        return Err(syn::Error::new_spanned(
+            func.sig.fn_token,
+            "route handlers must be `async fn`",
+        ));
     }
 
     // The handler stays a normal function with its own name (callable, e.g. from tests).
     let fn_ident = func.sig.ident.clone();
-    let endpoint_str = endpoint
+    let endpoint_str = route
+        .endpoint
+        .as_ref()
         .map(|s| s.value())
         .unwrap_or_else(|| fn_ident.to_string());
 
-    if returns_reply(&func) {
+    if returns_reply(&func) && !has_more_routes(&func) {
         rewrite_reply_body(&mut func);
     }
 
-    // Arguments named like a route value (`id` for `<int:id>`) are filled from the URL.
-    let params = rule_param_names(&rule.value());
-    let mut wrapper_args = Vec::new(); // extractor args the wrapper takes (in order)
-    let mut path_lets = Vec::new(); // `let __hive_a0: T = path.get("id")?;`
-    let mut call_args = Vec::new(); // what the wrapper passes to the handler, in order
-    let mut uses_path = false;
+    let BoundArgs {
+        wrapper_args,
+        path_lets,
+        call_args,
+        socket,
+    } = bind_args(rule, &func, route.websocket)?;
 
-    for (i, input) in func.sig.inputs.iter().enumerate() {
-        let FnArg::Typed(arg) = input else {
-            return syn::Error::new_spanned(input, "route handlers can't take `self`")
-                .to_compile_error();
+    let call = quote!(hive_core::IntoHandlerResult::into_handler_result(
+        #fn_ident(#(#call_args),*).await
+    ));
+    let (upgrade_arg, body) = if route.websocket {
+        let Some(socket) = socket else {
+            return Err(syn::Error::new_spanned(
+                &func.sig,
+                "#[websocket] handlers need the connection: `async fn chat(mut ws: WebSocket)`",
+            ));
         };
-        let ty = &arg.ty;
-        let local = format_ident!("__hive_a{}", i);
-        let path_name = match arg.pat.as_ref() {
-            Pat::Ident(pi) if params.contains(&pi.ident.to_string()) => Some(pi.ident.to_string()),
-            _ => None,
-        };
-        if path_name.is_none()
-            && let Pat::Ident(pi) = arg.pat.as_ref()
-            && looks_like_url_value(ty)
-        {
-            let mut known: Vec<_> = params.iter().map(|p| format!("`{p}`")).collect();
-            known.sort();
-            let hint = if known.is_empty() {
-                "the rule has no values".to_string()
-            } else {
-                format!("the rule has {}", known.join(", "))
-            };
-            return syn::Error::new_spanned(
-                &pi.ident,
-                format!(
-                    "`{}` is not a value in the URL rule \"{}\" ({hint}); name the argument \
-                     like the `<...>` part, or use an extractor such as `Query<T>`",
-                    pi.ident,
-                    rule.value()
-                ),
-            )
-            .to_compile_error();
-        }
-        match path_name {
-            Some(name) => {
-                uses_path = true;
-                path_lets.push(quote! { let #local: #ty = __hive_path.get::<#ty>(#name)?; });
-            }
-            None => wrapper_args.push(quote! { #local: #ty }),
-        }
-        call_args.push(local);
-    }
+        (
+            quote!(__hive_up: hive_ws::WebSocketUpgrade,),
+            quote!(::core::result::Result::Ok(
+                __hive_up.run(move |#socket| async move { #call })
+            )),
+        )
+    } else {
+        (quote!(), call)
+    };
 
-    let (wrapper, handler_expr) = if uses_path {
-        let wrap_ident = format_ident!("__hive_wrap_{}", fn_ident);
+    let (wrapper, handler_expr) = if path_lets.is_empty() && !route.websocket {
+        (quote!(), quote!(hive_core::into_erased(#fn_ident)))
+    } else {
         let wrapper = quote! {
-            #[doc(hidden)]
-            #[allow(non_snake_case)]
-            async fn #wrap_ident(
+            async fn __hive_wrap(
                 __hive_path: hive_core::PathParams,
+                #upgrade_arg
                 #(#wrapper_args),*
             ) -> hive_core::Reply {
                 #(#path_lets)*
-                hive_core::IntoHandlerResult::into_handler_result(
-                    #fn_ident(#(#call_args),*).await
-                )
+                #body
             }
         };
-        (wrapper, quote!(hive_core::into_erased(#wrap_ident)))
-    } else {
-        (quote!(), quote!(hive_core::into_erased(#fn_ident)))
+        (wrapper, quote!(hive_core::into_erased(__hive_wrap)))
     };
 
-    let method_exprs = methods.iter().map(|m| {
+    let method_exprs = route.methods.iter().map(|m| {
         quote! { hive_core::Method::from_bytes(#m.as_bytes()).expect("valid HTTP method") }
     });
-    let bp = blueprint_tokens(&blueprint);
+    let bp = blueprint_tokens(&route.blueprint);
 
-    quote! {
+    Ok(quote! {
         #func
 
-        #wrapper
-
         const _: () = {
+            #wrapper
+
             fn __hive_id() -> ::std::any::TypeId {
                 hive_core::type_id_of(&#fn_ident)
             }
@@ -361,13 +438,14 @@ fn expand_route(
                 hive_core::AutoRoute { blueprint: #bp, id: __hive_id, make: __hive_make }
             }
         };
-    }
+    })
 }
 
 fn route_with_methods(
     attr: TokenStream,
     item: TokenStream,
     fixed_method: Option<&str>,
+    websocket: bool,
 ) -> TokenStream {
     let args = parse_macro_input!(attr as AttrArgs);
     let func = parse_macro_input!(item as ItemFn);
@@ -396,13 +474,39 @@ fn route_with_methods(
         (None, Some(ms)) if !ms.is_empty() => ms,
         (None, _) => vec!["GET".to_string()],
     };
-    expand_route(rule, methods, args.endpoint, args.blueprint, func).into()
+    let route = Route {
+        rule,
+        methods,
+        endpoint: args.endpoint,
+        blueprint: args.blueprint,
+        websocket,
+    };
+    expand_route(route, func)
+        .unwrap_or_else(|err| err.to_compile_error())
+        .into()
+}
+
+/// A WebSocket route. The function runs as long as the connection is open:
+///
+/// ```ignore
+/// #[websocket("/echo")]
+/// async fn echo(mut ws: WebSocket) -> Reply {
+///     while let Some(msg) = ws.recv().await {
+///         ws.send(msg).await?;
+///     }
+/// }
+/// ```
+///
+/// Before-request hooks run before the connection opens, so they can refuse it.
+#[proc_macro_attribute]
+pub fn websocket(attr: TokenStream, item: TokenStream) -> TokenStream {
+    route_with_methods(attr, item, Some("GET"), true)
 }
 
 /// Flask-style route: `#[route("/items/<int:id>", methods = ["GET", "POST"], blueprint = api)]`.
 #[proc_macro_attribute]
 pub fn route(attr: TokenStream, item: TokenStream) -> TokenStream {
-    route_with_methods(attr, item, None)
+    route_with_methods(attr, item, None, false)
 }
 
 macro_rules! define_method_macro {
@@ -410,7 +514,7 @@ macro_rules! define_method_macro {
         #[doc = concat!("`#[", stringify!($name), "(\"/path\", blueprint = name)]`: a ", $method, " route.")]
         #[proc_macro_attribute]
         pub fn $name(attr: TokenStream, item: TokenStream) -> TokenStream {
-            route_with_methods(attr, item, Some($method))
+            route_with_methods(attr, item, Some($method), false)
         }
     };
 }
@@ -428,7 +532,8 @@ define_method_macro!(head, "HEAD");
 enum HookKind {
     Before,
     After,
-    Error(LitInt),
+    Teardown,
+    Error(Option<LitInt>),
 }
 
 fn expand_hook(args: AttrArgs, mut func: ItemFn, kind: HookKind) -> TokenStream2 {
@@ -453,10 +558,25 @@ fn expand_hook(args: AttrArgs, mut func: ItemFn, kind: HookKind) -> TokenStream2
             quote!(hive_core::after_hook_from_fn(#fn_ident)),
             quote!(hive_core::AutoHookKind::After(__hive_make)),
         ),
+        HookKind::Teardown => {
+            let hook = if func.sig.inputs.is_empty() {
+                quote!(|_err| #fn_ident())
+            } else {
+                quote!(#fn_ident)
+            };
+            (
+                quote!(hive_core::hooks::TeardownHook),
+                quote!(hive_core::teardown_hook_from_fn(#hook)),
+                quote!(hive_core::AutoHookKind::Teardown(__hive_make)),
+            )
+        }
         HookKind::Error(code) => (
             quote!(hive_core::hooks::ErrorHandlerFn),
             quote!(hive_core::error_handler_from_fn(#fn_ident)),
-            quote!(hive_core::AutoHookKind::Error(#code, __hive_make)),
+            match code {
+                Some(code) => quote!(hive_core::AutoHookKind::Error(#code, __hive_make)),
+                None => quote!(hive_core::AutoHookKind::Error(0, __hive_make)),
+            },
         ),
     };
 
@@ -510,18 +630,34 @@ pub fn after_request(attr: TokenStream, item: TokenStream) -> TokenStream {
     expand_hook(args, func, HookKind::After).into()
 }
 
-/// Error page for one status code, like Flask's `@app.errorhandler(404)`. The page gets that
-/// status unless it returns its own (`(body, 200)`):
+/// Runs at the very end of every request, like Flask's `@app.teardown_request`: also after an
+/// error, a panic, or when the visitor disconnected. For cleaning up and measuring:
+/// `async fn f()` or `async fn f(err: Option<HttpError>)`.
+#[proc_macro_attribute]
+pub fn teardown_request(attr: TokenStream, item: TokenStream) -> TokenStream {
+    let args = parse_macro_input!(attr as AttrArgs);
+    if let Some(err) = no_literals(&args, "#[teardown_request]") {
+        return err;
+    }
+    let func = parse_macro_input!(item as ItemFn);
+    expand_hook(args, func, HookKind::Teardown).into()
+}
+
+/// Error page, like Flask's `@app.errorhandler(404)`. The page gets the status of the error
+/// unless it returns its own (`(body, 503)`):
 /// `#[errorhandler(404, blueprint = api)] async fn not_found(err: HttpError) -> Reply`.
+///
+/// Without a status code it handles every error that has no handler of its own.
 #[proc_macro_attribute]
 pub fn errorhandler(attr: TokenStream, item: TokenStream) -> TokenStream {
     let args = parse_macro_input!(attr as AttrArgs);
     let code = match args.literals.as_slice() {
-        [Lit::Int(code)] => code.clone(),
+        [] => None,
+        [Lit::Int(code)] => Some(code.clone()),
         _ => {
             return syn::Error::new(
                 Span::call_site(),
-                "expected a status code first, e.g. #[errorhandler(404)]",
+                "expected a status code, e.g. #[errorhandler(404)], or nothing for all errors",
             )
             .to_compile_error()
             .into();

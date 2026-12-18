@@ -115,9 +115,15 @@ impl Default for Config {
 
 impl Config {
     /// Create a default configuration with sensible Flask-like defaults.
+    ///
+    /// Values Hive itself reads: `DEBUG` (also the environment variable `HIVE_DEBUG`),
+    /// `SECRET_KEY`, `MAX_CONTENT_LENGTH` (bytes), `BODY_TIMEOUT`, `HEADER_TIMEOUT` and
+    /// `SHUTDOWN_TIMEOUT` (seconds), `TRUSTED_PROXIES` (how many reverse proxies are in front)
+    /// and `TRUSTED_ORIGINS` (other sites that may post to this one).
     pub fn new() -> Self {
         let mut map = HashMap::new();
-        map.insert("DEBUG".into(), Value::Bool(false));
+        let debug = std::env::var("HIVE_DEBUG").is_ok_and(|v| is_truthy(&v));
+        map.insert("DEBUG".into(), Value::Bool(debug));
         map.insert("TESTING".into(), Value::Bool(false));
         // 16 MiB default max body size (matches Flask's common default)
         map.insert(
@@ -188,7 +194,12 @@ impl Config {
     }
 
     pub fn get_bool(&self, key: &str) -> Option<bool> {
-        self.get(key).and_then(Value::as_bool)
+        match self.get(key)? {
+            Value::Bool(b) => Some(*b),
+            Value::Number(n) => Some(n.as_i64() != Some(0)),
+            Value::String(s) => Some(is_truthy(s)),
+            _ => None,
+        }
     }
 
     pub fn get_i64(&self, key: &str) -> Option<i64> {
@@ -214,9 +225,54 @@ impl Config {
             .unwrap_or(16 * 1024 * 1024)
     }
 
+    /// Seconds a client may pause while sending a body.
+    pub fn body_timeout(&self) -> u64 {
+        self.get_usize("BODY_TIMEOUT").unwrap_or(30) as u64
+    }
+
+    /// Seconds a client gets to send the headers of its (next) request.
+    pub fn header_timeout(&self) -> u64 {
+        self.get_usize("HEADER_TIMEOUT").unwrap_or(30) as u64
+    }
+
+    /// Seconds running requests get to finish when the server stops.
+    pub fn shutdown_timeout(&self) -> u64 {
+        self.get_usize("SHUTDOWN_TIMEOUT").unwrap_or(30) as u64
+    }
+
+    /// Reverse proxies in front of the app whose `X-Forwarded-For` is believed.
+    pub fn trusted_proxies(&self) -> usize {
+        self.get_usize("TRUSTED_PROXIES").unwrap_or(0)
+    }
+
+    /// Other origins (`"https://app.example.com"`) allowed to change things here: a list, or
+    /// one comma-separated text.
+    pub fn trusted_origins(&self) -> Vec<String> {
+        match self.get("TRUSTED_ORIGINS") {
+            Some(Value::Array(list)) => list
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect(),
+            Some(Value::String(s)) => s
+                .split(',')
+                .map(|o| o.trim().to_string())
+                .filter(|o| !o.is_empty())
+                .collect(),
+            _ => Vec::new(),
+        }
+    }
+
     pub fn all(&self) -> &HashMap<String, Value> {
         &self.values
     }
+}
+
+fn is_truthy(raw: &str) -> bool {
+    matches!(
+        raw.to_ascii_lowercase().as_str(),
+        "1" | "true" | "yes" | "on"
+    )
 }
 
 /// Shared application state extractor (analogous to Flask's `current_app` extensions).
@@ -275,11 +331,16 @@ impl Cookies {
         }
     }
 
-    /// Queue a cookie deletion (`Max-Age=0`) on the response.
+    /// Queue a cookie deletion (`Max-Age=0`) on the response, for a cookie with path `/`.
     pub fn remove(&self, name: impl Into<String>) {
-        let mut removal = Cookie::build((name.into(), "")).path("/").build();
-        removal.make_removal();
-        self.add(removal);
+        self.remove_cookie(Cookie::build((name.into(), "")).path("/").build());
+    }
+
+    /// Delete a cookie that was set with its own path or domain: browsers only drop it when
+    /// those are the same here.
+    pub fn remove_cookie(&self, mut cookie: Cookie<'static>) {
+        cookie.make_removal();
+        self.add(cookie);
     }
 
     /// Drain all queued outgoing cookies so `App` can attach them to the final `Response`.
