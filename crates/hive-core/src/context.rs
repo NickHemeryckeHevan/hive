@@ -97,10 +97,7 @@ impl G {
 
     /// Snapshot all string-keyed values (used by template engines).
     pub fn values(&self) -> HashMap<String, Value> {
-        self.values
-            .read()
-            .map(|m| m.clone())
-            .unwrap_or_default()
+        self.values.read().map(|m| m.clone()).unwrap_or_default()
     }
 }
 
@@ -123,7 +120,10 @@ impl Config {
         map.insert("DEBUG".into(), Value::Bool(false));
         map.insert("TESTING".into(), Value::Bool(false));
         // 16 MiB default max body size (matches Flask's common default)
-        map.insert("MAX_CONTENT_LENGTH".into(), Value::from(16 * 1024 * 1024_u64));
+        map.insert(
+            "MAX_CONTENT_LENGTH".into(),
+            Value::from(16 * 1024 * 1024_u64),
+        );
         Self {
             values: Arc::new(map),
         }
@@ -277,9 +277,7 @@ impl Cookies {
 
     /// Queue a cookie deletion (`Max-Age=0`) on the response.
     pub fn remove(&self, name: impl Into<String>) {
-        let mut removal = Cookie::build((name.into(), ""))
-            .path("/")
-            .build();
+        let mut removal = Cookie::build((name.into(), "")).path("/").build();
         removal.make_removal();
         self.add(removal);
     }

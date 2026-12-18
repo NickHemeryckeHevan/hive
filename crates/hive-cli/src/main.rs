@@ -155,7 +155,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 </html>
 "#;
 
-    let style_css = "body { font-family: system-ui, sans-serif; margin: 2rem auto; max-width: 48rem; }\n";
+    let style_css =
+        "body { font-family: system-ui, sans-serif; margin: 2rem auto; max-width: 48rem; }\n";
 
     let dockerfile = format!(
         r#"FROM lukemathwalker/cargo-chef:latest-rust-1-bookworm AS chef

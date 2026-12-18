@@ -27,7 +27,10 @@ impl TestClient {
     }
 
     pub fn from_app(app: App) -> Self {
-        Self::new(app.build().expect("failed to build Hive app for TestClient"))
+        Self::new(
+            app.build()
+                .expect("failed to build Hive app for TestClient"),
+        )
     }
 
     pub fn app(&self) -> &CompiledApp {
@@ -136,9 +139,7 @@ impl TestRequestBuilder {
             }
         }
 
-        let mut builder = http::Request::builder()
-            .method(self.method)
-            .uri(self.uri);
+        let mut builder = http::Request::builder().method(self.method).uri(self.uri);
         if let Some(headers_mut) = builder.headers_mut() {
             *headers_mut = self.headers;
         }

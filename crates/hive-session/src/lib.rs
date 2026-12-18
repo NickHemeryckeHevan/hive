@@ -28,8 +28,15 @@ pub struct FlashMessage {
 
 /// Pluggable async session store trait for future server-side backends (Redis, SQL, Turso, etc.).
 pub trait SessionStore: Send + Sync + 'static {
-    fn load<'a>(&'a self, id: &'a str) -> BoxFuture<'a, Result<Option<HashMap<String, Value>>, HttpError>>;
-    fn save<'a>(&'a self, id: &'a str, data: &'a HashMap<String, Value>) -> BoxFuture<'a, Result<(), HttpError>>;
+    fn load<'a>(
+        &'a self,
+        id: &'a str,
+    ) -> BoxFuture<'a, Result<Option<HashMap<String, Value>>, HttpError>>;
+    fn save<'a>(
+        &'a self,
+        id: &'a str,
+        data: &'a HashMap<String, Value>,
+    ) -> BoxFuture<'a, Result<(), HttpError>>;
     fn delete<'a>(&'a self, id: &'a str) -> BoxFuture<'a, Result<(), HttpError>>;
 }
 
@@ -425,10 +432,7 @@ mod tests {
         // Key rotation: verify old token with new primary + old fallback
         let rotated = CookieSigner::new("new-secret-key")
             .with_fallback_keys(vec!["primary-secret-key".into()]);
-        assert_eq!(
-            rotated.verify(&token).unwrap().get("user").unwrap(),
-            "nick"
-        );
+        assert_eq!(rotated.verify(&token).unwrap().get("user").unwrap(), "nick");
     }
 
     #[test]

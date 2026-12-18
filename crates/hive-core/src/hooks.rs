@@ -8,12 +8,14 @@ use crate::response::{IntoResponse, Response};
 
 /// `before_request` hook: return `Ok(Some(response))` to short-circuit the route handler,
 /// `Ok(None)` to continue, or `Err(HttpError)` to invoke error handlers.
-pub type BeforeHook =
-    Arc<dyn Fn(HookContext) -> BoxFuture<'static, Result<Option<Response>, HttpError>> + Send + Sync>;
+pub type BeforeHook = Arc<
+    dyn Fn(HookContext) -> BoxFuture<'static, Result<Option<Response>, HttpError>> + Send + Sync,
+>;
 
 /// `after_request` hook: inspect or mutate the outgoing [`Response`] (runs in reverse order).
-pub type AfterHook =
-    Arc<dyn Fn(HookContext, Response) -> BoxFuture<'static, Result<Response, HttpError>> + Send + Sync>;
+pub type AfterHook = Arc<
+    dyn Fn(HookContext, Response) -> BoxFuture<'static, Result<Response, HttpError>> + Send + Sync,
+>;
 
 /// `teardown_request` hook: always runs at the end of every request for cleanup/logging.
 pub type TeardownHook =

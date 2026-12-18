@@ -12,8 +12,8 @@ pub mod response;
 pub mod router;
 
 pub use app::{App, AppInner, CompiledApp, Component};
-pub use blueprint::Blueprint;
 pub use auto::{AutoHook, AutoHookKind, AutoRoute};
+pub use blueprint::Blueprint;
 pub use context::{Config, Cookies, G, State, TypeMap};
 pub use current::{g, request, try_request, url_for};
 pub use error::{HiveError, HttpError, abort};
@@ -147,6 +147,9 @@ mod tests {
         assert_eq!(b2, "bp-404: missing item");
 
         assert_eq!(teardown_count.load(Ordering::SeqCst), 2);
-        assert_eq!(app.url_for("api.item", &[("id", "7")]).unwrap(), "/api/items/7");
+        assert_eq!(
+            app.url_for("api.item", &[("id", "7")]).unwrap(),
+            "/api/items/7"
+        );
     }
 }

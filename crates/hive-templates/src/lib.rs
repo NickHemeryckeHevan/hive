@@ -128,7 +128,10 @@ impl RenderContext {
         if let Some(ref s) = session_opt {
             merged.insert("session".into(), Value::from_serialize(s.snapshot()));
         } else {
-            merged.insert("session".into(), Value::from_serialize(BTreeMap::<String, String>::new()));
+            merged.insert(
+                "session".into(),
+                Value::from_serialize(BTreeMap::<String, String>::new()),
+            );
         }
 
         let session_for_fn = session_opt.clone();
@@ -147,28 +150,30 @@ impl RenderContext {
         let url_for_ref = self.url_for.clone();
         merged.insert(
             "url_for".into(),
-            Value::from_function(move |endpoint: String, kwargs: Kwargs| -> Result<Value, minijinja::Error> {
-                let mut pairs: Vec<(String, String)> = Vec::new();
-                for key in kwargs.args() {
-                    let val: Value = kwargs.get(key)?;
-                    pairs.push((key.to_string(), val.to_string()));
-                }
-                let borrowed: Vec<(&str, &str)> = pairs
-                    .iter()
-                    .map(|(k, v)| (k.as_str(), v.as_str()))
-                    .collect();
-                let url = url_for_ref.build(&endpoint, &borrowed).map_err(|e| {
-                    minijinja::Error::new(ErrorKind::InvalidOperation, e.message)
-                })?;
-                // Escape HTML special characters while preserving clean `/` path separators.
-                let safe = url
-                    .replace('&', "&amp;")
-                    .replace('"', "&quot;")
-                    .replace('\'', "&#x27;")
-                    .replace('<', "&lt;")
-                    .replace('>', "&gt;");
-                Ok(Value::from_safe_string(safe))
-            }),
+            Value::from_function(
+                move |endpoint: String, kwargs: Kwargs| -> Result<Value, minijinja::Error> {
+                    let mut pairs: Vec<(String, String)> = Vec::new();
+                    for key in kwargs.args() {
+                        let val: Value = kwargs.get(key)?;
+                        pairs.push((key.to_string(), val.to_string()));
+                    }
+                    let borrowed: Vec<(&str, &str)> = pairs
+                        .iter()
+                        .map(|(k, v)| (k.as_str(), v.as_str()))
+                        .collect();
+                    let url = url_for_ref.build(&endpoint, &borrowed).map_err(|e| {
+                        minijinja::Error::new(ErrorKind::InvalidOperation, e.message)
+                    })?;
+                    // Escape HTML special characters while preserving clean `/` path separators.
+                    let safe = url
+                        .replace('&', "&amp;")
+                        .replace('"', "&quot;")
+                        .replace('\'', "&#x27;")
+                        .replace('<', "&lt;")
+                        .replace('>', "&gt;");
+                    Ok(Value::from_safe_string(safe))
+                },
+            ),
         );
 
         // Merge caller-supplied template variables (caller keys take precedence).
@@ -269,7 +274,12 @@ mod tests {
         let app = App::new()
             .with(SessionConfig::new("test-secret"))
             .with(templates)
-            .add_route("/users/<int:id>", vec![Method::GET], "user_detail", || async { "ok" })
+            .add_route(
+                "/users/<int:id>",
+                vec![Method::GET],
+                "user_detail",
+                || async { "ok" },
+            )
             .add_route(
                 "/",
                 vec![Method::GET],

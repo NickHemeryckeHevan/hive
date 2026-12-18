@@ -164,9 +164,7 @@ impl RoutePattern {
                     if *converter == ConverterKind::Path {
                         path_parts.push(val.trim_start_matches('/').to_string());
                     } else {
-                        path_parts.push(
-                            utf8_percent_encode(val, NON_ALPHANUMERIC).to_string(),
-                        );
+                        path_parts.push(utf8_percent_encode(val, NON_ALPHANUMERIC).to_string());
                     }
                 }
             }
@@ -316,8 +314,9 @@ impl CompiledRouter {
         let mut tree = matchit::Router::new();
         for key in order {
             if let Some(candidates) = grouped.remove(&key) {
-                tree.insert(&key, RouteSlot { candidates })
-                    .map_err(|e| HiveError::Route(format!("failed inserting route '{key}': {e}")))?;
+                tree.insert(&key, RouteSlot { candidates }).map_err(|e| {
+                    HiveError::Route(format!("failed inserting route '{key}': {e}"))
+                })?;
             }
         }
 
