@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% block title %}Delete · {{ panel }}{% endblock %}
+{% block main %}
+<p class="crumb"><a href="{{ list_url }}">{{ model.plural }}</a></p>
+<h1>Delete {% if items|length == 1 %}this {{ model.name|lower }}{% else %}these {{ items|length }} {{ model.plural|lower }}{% endif %}?</h1>
+<form method="post" action="{{ list_url }}delete" class="card">
+  <ul>
+  {% for item in items %}<li>{{ item.title }}<input type="hidden" name="id" value="{{ item.id }}"></li>{% endfor %}
+  </ul>
+  <p>This can't be undone.</p>
+  <div class="actions"><button class="danger">Delete</button> <a href="{{ list_url }}">Keep</a></div>
+</form>
+{% endblock %}

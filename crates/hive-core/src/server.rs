@@ -86,6 +86,10 @@ impl CompiledApp {
             warn!("DEBUG is on: visitors can see error details. Never use it in production.");
         }
 
+        for note in self.notes() {
+            warn!("{note}");
+        }
+
         let header_timeout = Duration::from_secs(self.config().header_timeout());
         let mut http = AutoBuilder::new(TokioExecutor::new());
         http.http1()

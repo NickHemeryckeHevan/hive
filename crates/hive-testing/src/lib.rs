@@ -107,7 +107,7 @@ impl TestRequestBuilder {
         self
     }
 
-    pub fn json<T: Serialize>(mut self, payload: &T) -> Self {
+    pub fn json<T: Serialize + ?Sized>(mut self, payload: &T) -> Self {
         let bytes = serde_json::to_vec(payload).expect("serialize test json payload");
         self.headers.insert(
             header::CONTENT_TYPE,
@@ -117,7 +117,7 @@ impl TestRequestBuilder {
         self
     }
 
-    pub fn form<T: Serialize>(mut self, payload: &T) -> Self {
+    pub fn form<T: Serialize + ?Sized>(mut self, payload: &T) -> Self {
         let encoded = serde_urlencoded::to_string(payload).expect("serialize test form payload");
         self.headers.insert(
             header::CONTENT_TYPE,

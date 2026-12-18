@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% block title %}Log in · {{ panel }}{% endblock %}
+{% block main %}
+<h1>{{ panel }}</h1>
+{% if problem %}<p class="problem" role="alert">{{ problem }}</p>{% endif %}
+<form method="post" class="card">
+  <div class="field"><label for="name">Name</label>
+    <input id="name" name="name" value="{{ name or '' }}" autocomplete="username" required{% if not name %} autofocus{% endif %}></div>
+  <div class="field"><label for="password">Password</label>
+    <input id="password" name="password" type="password" autocomplete="current-password" required{% if name %} autofocus{% endif %}></div>
+  <button class="main">Log in</button>
+</form>
+{% endblock %}

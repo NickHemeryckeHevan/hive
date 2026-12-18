@@ -1,0 +1,57 @@
+{% extends "base.html" %}
+{% block title %}{{ model.plural }} · {{ panel }}{% endblock %}
+{% block main %}
+<div class="head">
+  <h1>{{ model.plural }}</h1>
+  {% if not model.readonly %}<a class="button main" href="{{ list_url }}add">Add {{ model.name|lower }}</a>{% endif %}
+</div>
+<div class="tools">
+  <form class="search" role="search">
+    {% for pair in hidden %}<input type="hidden" name="{{ pair[0] }}" value="{{ pair[1] }}">{% endfor %}
+    <input type="search" name="q" value="{{ search or '' }}" aria-label="Search" placeholder="Search">
+    <button>Search</button>
+  </form>
+  {% for filter in filters %}
+  <div class="filter"><span>{{ filter.label }}</span>
+    {% for link in filter.links %}<a href="{{ link.url }}"{% if link.active %} aria-current="true"{% endif %}>{{ link.label }}</a>{% endfor %}
+  </div>
+  {% endfor %}
+</div>
+{% if rows %}
+<form action="{{ list_url }}delete">
+<div class="table"><table>
+  <thead><tr>
+    {% if not model.readonly %}<th class="tick"><span class="sr">Select</span></th>{% endif %}
+    {% for c in columns %}<th{% if c.number %} class="number"{% endif %}{% if c.sorted %} aria-sort="{{ c.sorted }}"{% endif %}><a href="{{ c.url }}">{{ c.label }}{% if c.sorted == "ascending" %} ↑{% elif c.sorted %} ↓{% endif %}</a></th>{% endfor %}
+  </tr></thead>
+  <tbody>
+  {% for row in rows %}
+    <tr>
+      {% if not model.readonly %}<td class="tick"><input type="checkbox" name="id" value="{{ row.id }}" aria-label="Select {{ row.title }}"></td>{% endif %}
+      {% for cell in row.cells %}<td{% if cell.number %} class="number"{% endif %}>
+        {%- if cell.link %}<a class="strong" href="{{ row.url }}">{{ cell.text or '(empty)' }}</a>
+        {%- elif cell.bool %}<span class="{{ 'yes' if cell.yes else 'no' }}">{{ cell.text }}</span>
+        {%- else %}{{ cell.text }}{% endif -%}
+      </td>{% endfor %}
+    </tr>
+  {% endfor %}
+  </tbody>
+</table></div>
+<div class="foot">
+  {% if not model.readonly %}<button>Delete selected</button>{% endif %}
+  <span class="count">{{ total }} {{ (model.name if total == 1 else model.plural)|lower }}</span>
+  {% if pages > 1 %}<span class="pages">
+    {% if previous %}<a href="{{ previous }}">Previous</a>{% endif %}
+    Page {{ page }} of {{ pages }}
+    {% if next %}<a href="{{ next }}">Next</a>{% endif %}
+  </span>{% endif %}
+</div>
+</form>
+{% elif total %}
+<p class="empty">This page is empty. <a href="{{ list_url }}">Back to the first page</a></p>
+{% elif narrowed %}
+<p class="empty">Nothing found. <a href="{{ list_url }}">Show all {{ model.plural|lower }}</a></p>
+{% else %}
+<p class="empty">No {{ model.plural|lower }} yet.</p>
+{% endif %}
+{% endblock %}

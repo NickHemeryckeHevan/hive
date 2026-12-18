@@ -142,6 +142,54 @@ Uploads are held in memory while the request runs; `MAX_CONTENT_LENGTH` (16 MiB)
 
 ---
 
+## Admin panel (opt-in)
+
+A panel like Django's to list, search, filter, sort, add, change and delete your own data. Switch on
+the feature, describe your types, and connect them to where they are kept:
+
+```toml
+hive = { git = "https://github.com/NickHemeryckeHevan/hive", features = ["admin"] }
+```
+
+```rust
+#[derive(Clone, Serialize, Deserialize, AdminModel)]
+struct Task {
+    id: i64,
+    title: String,
+    #[admin(choices("open", "busy", "done"))]
+    status: String,
+    #[admin(long, optional, help = "Markdown is fine")]
+    notes: String,
+    #[admin(hidden)]
+    internal_code: Option<String>,
+}
+
+impl AdminStore<Task> for Db {
+    async fn all(&self) -> Result<Vec<Task>, HttpError> { /* SELECT … */ }
+    async fn get(&self, id: &str) -> Result<Option<Task>, HttpError> { /* … */ }
+    async fn create(&self, task: Task) -> Result<(), HttpError> { /* … */ }
+    async fn update(&self, id: &str, task: Task) -> Result<(), HttpError> { /* … */ }
+    async fn delete(&self, id: &str) -> Result<(), HttpError> { /* … */ }
+}
+
+App::new()
+    .with(SessionConfig::default())
+    .with(Admin::new().title("My shop").model::<Task>(db)) // at /admin/
+```
+
+- **Storage**: Hive has no database of its own. `MemoryTable` keeps items in memory to try things out.
+  For large tables also write `AdminStore::list`, so the database does the searching and paging.
+- **Logging in**: as `admin` (or `HIVE_ADMIN_USER`) with `HIVE_ADMIN_PASSWORD`; with `DEBUG` on a
+  password is made up and shown in the log. For your own accounts:
+  `.login_with(|name, password| async move { … })`, or `.guard("/login", || async { … })` to use your
+  own login page. Everyone who gets in can change everything in the panel.
+- **Field options**: `#[admin(id)]`, `id, manual`, `title`, `label = "…"`, `help = "…"`, `long`,
+  `optional`, `readonly`, `hidden`, `date`, `datetime`, `choices("a", "b")`. On the struct: `name`,
+  `plural`, `readonly`.
+- `abort!(400, "That title is taken")` in your store shows that text above the form.
+
+---
+
 ## Configuration
 
 `App::new()` reads these from the environment with `HIVE_` in front (`HIVE_DEBUG=1`);
@@ -154,6 +202,7 @@ Uploads are held in memory while the request runs; `MAX_CONTENT_LENGTH` (16 MiB)
 | `MAX_CONTENT_LENGTH` | Largest request body, in bytes | 16 MiB |
 | `TRUSTED_PROXIES` | How many reverse proxies are in front; needed for the right `remote_addr` | 0 |
 | `TRUSTED_ORIGINS` | Other origins that may post or open WebSockets here (comma-separated) | |
+| `ADMIN_USER`, `ADMIN_PASSWORD` | Login of the admin panel, if you use it | `admin`, none |
 | `HEADER_TIMEOUT`, `BODY_TIMEOUT` | Seconds a client may keep the server waiting | 30 |
 | `SHUTDOWN_TIMEOUT` | Seconds running requests get to finish on Ctrl+C or SIGTERM | 30 |
 | `HIVE_HOST`, `HIVE_PORT` | Replace the address given to `.run(...)` (environment only) | |
@@ -188,6 +237,7 @@ Uploads are held in memory while the request runs; `MAX_CONTENT_LENGTH` (16 MiB)
 | `render_template("x.html", title=t)` | `render_template!("x.html", title = t)` |
 | `@app.before_request` / `after_request` / `teardown_request` / `errorhandler(404)` | `#[before_request]` / `#[after_request]` / `#[teardown_request]` / `#[errorhandler(404)]` |
 | `@app.template_filter()` | `Templates::from_dir(...).configure(\|env\| env.add_filter("euro", euro))` |
+| Flask-Admin, Django's `admin.site.register(Task)` | `Admin::new().model::<Task>(store)` |
 | `@sock.route("/echo")` (Flask-Sock) | `#[websocket("/echo")]` |
 | Flask-Session, Flask-WTF's `CSRFProtect` | `SessionConfig::store(...)`, on by default with sessions |
 | `static_folder` / `send_from_directory` | `hive-static`: `send_from_directory`, `send_file`: streaming, ranges, ETag/`304`, traversal defense |
@@ -207,6 +257,7 @@ Uploads are held in memory while the request runs; `MAX_CONTENT_LENGTH` (16 MiB)
 | [`crates/hive-templates`](crates/hive-templates) | MiniJinja template engine with autoescaping and Flask-style context globals |
 | [`crates/hive-static`](crates/hive-static) | Static files, `send_from_directory` and `send_file` with ranges, ETag & path-traversal protection |
 | [`crates/hive-ws`](crates/hive-ws) | WebSocket routes |
+| [`crates/hive-admin`](crates/hive-admin) | Admin panel, only with the feature `admin` |
 | [`crates/hive-testing`](crates/hive-testing) | In-process `TestClient` with persistent cookie jar and response assertions |
 | [`crates/hive-cli`](crates/hive-cli) | Developer CLI (`hive new`, `hive routes`, `hive run`) |
 | [`examples/demo`](examples/demo) | Full demo app combining Blueprints, hooks, sessions, flash messages, MiniJinja templates, and static assets |
@@ -222,7 +273,8 @@ Hive ships with a ready-to-use multi-stage `Dockerfile` powered by **`cargo-chef
 docker build -t hive-demo .
 
 # Run the demo server on port 5000
-docker run --rm -p 5000:5000 -e HIVE_SECRET_KEY="$(openssl rand -hex 32)" hive-demo
+docker run --rm -p 5000:5000 \
+  -e HIVE_SECRET_KEY="$(openssl rand -hex 32)" -e HIVE_ADMIN_PASSWORD=choose-one hive-demo
 ```
 
 To verify or inspect the local dependency recipe directly with `cargo-chef`:

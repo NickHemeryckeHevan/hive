@@ -239,7 +239,13 @@ impl Component for SessionConfig {
     fn register(mut self, mut app: App) -> App {
         if self.secret_key.is_empty() {
             self.secret_key = match secret_from_config(app.config_ref()) {
-                Ok(key) => key,
+                Ok(Some(key)) => key,
+                Ok(None) => {
+                    app = app.note(
+                        "no SECRET_KEY set: using a random one, so a restart logs everyone out",
+                    );
+                    format!("{}{}", Uuid::new_v4(), Uuid::new_v4())
+                }
                 Err(message) => return app.fail(message),
             };
         }
@@ -277,18 +283,16 @@ impl Component for SessionConfig {
     }
 }
 
-fn secret_from_config(config: &Config) -> Result<String, &'static str> {
+/// `None`: there is none, which is fine while `DEBUG` is on.
+fn secret_from_config(config: &Config) -> Result<Option<String>, &'static str> {
     let key = config
         .secret_key()
         .map(str::to_string)
         .or_else(|| std::env::var("HIVE_SECRET_KEY").ok())
         .filter(|key| !key.is_empty());
     match key {
-        Some(key) => Ok(key),
-        None if config.debug() => {
-            tracing::warn!("no SECRET_KEY set: using a random one, so a restart logs everyone out");
-            Ok(format!("{}{}", Uuid::new_v4(), Uuid::new_v4()))
-        }
+        Some(key) => Ok(Some(key)),
+        None if config.debug() => Ok(None),
         None => Err(
             "sessions need a secret key: set the environment variable HIVE_SECRET_KEY (make one \
              with `openssl rand -hex 32`), or HIVE_DEBUG=1 while developing",

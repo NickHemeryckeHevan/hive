@@ -29,6 +29,11 @@ pub use hive_ws::{self, Message, WebSocket, WebSocketUpgrade};
 #[cfg(feature = "testing")]
 pub use hive_testing::{self, TestClient, TestRequestBuilder, TestResponse, TestServer};
 
+#[cfg(feature = "admin")]
+pub use hive_admin::{self, Admin, AdminStore, ListQuery, MemoryTable, Page};
+#[cfg(feature = "admin")]
+pub use hive_macros::AdminModel;
+
 /// Commonly used types, traits, extractors, and route macros.
 pub mod prelude {
     pub use hive_core;
@@ -62,4 +67,9 @@ pub mod prelude {
 
     #[cfg(feature = "testing")]
     pub use hive_testing::{TestClient, TestResponse, TestServer};
+
+    #[cfg(feature = "admin")]
+    pub use hive_admin::{self, Admin, AdminStore, ListQuery, MemoryTable, Page};
+    #[cfg(feature = "admin")]
+    pub use hive_macros::AdminModel;
 }

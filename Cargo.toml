@@ -8,6 +8,7 @@ members = [
     "crates/hive-templates",
     "crates/hive-static",
     "crates/hive-ws",
+    "crates/hive-admin",
     "crates/hive-testing",
     "crates/hive-cli",
     "examples/demo",
@@ -27,6 +28,7 @@ hive-macros = { path = "crates/hive-macros", version = "0.1.0" }
 hive-session = { path = "crates/hive-session", version = "0.1.0" }
 hive-templates = { path = "crates/hive-templates", version = "0.1.0" }
 hive-static = { path = "crates/hive-static", version = "0.1.0" }
+hive-admin = { path = "crates/hive-admin", version = "0.1.0" }
 hive-ws = { path = "crates/hive-ws", version = "0.1.0" }
 hive-testing = { path = "crates/hive-testing", version = "0.1.0" }
 

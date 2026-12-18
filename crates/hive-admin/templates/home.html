@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% block main %}
+<h1>Overview</h1>
+{% if rows %}
+<div class="table"><table>
+  <thead><tr><th>What</th><th class="number">Items</th><th></th></tr></thead>
+  <tbody>
+  {% for row in rows %}
+    <tr><td><a class="strong" href="{{ row.url }}">{{ row.name }}</a></td>
+      <td class="number">{% if row.count is none %}<span class="bad">can't read</span>{% else %}{{ row.count }}{% endif %}</td>
+      <td class="right">{% if not row.readonly %}<a href="{{ row.url }}add">Add</a>{% endif %}</td></tr>
+  {% endfor %}
+  </tbody>
+</table></div>
+{% else %}
+<p class="empty">Nothing to manage yet. Add a model to the panel: <code>Admin::new().model::&lt;Task&gt;(store)</code></p>
+{% endif %}
+{% endblock %}

@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>{% block title %}{{ panel }}{% endblock %}</title>
+<link rel="stylesheet" href="{{ base }}/admin.css">
+</head>
+<body>
+{% if who %}
+<header class="top">
+  <a class="brand" href="{{ base }}/">{{ panel }}</a>
+  <nav>
+    {% for link in nav %}<a href="{{ link.url }}"{% if link.active %} aria-current="page"{% endif %}>{{ link.label }}</a>{% endfor %}
+  </nav>
+  <div class="me">
+    <span>{{ who }}</span>
+    {% if can_log_out %}<form method="post" action="{{ base }}/logout"><button class="quiet">Log out</button></form>{% endif %}
+  </div>
+</header>
+{% endif %}
+<main{% if not who %} class="narrow"{% endif %}>
+{% if notice %}<p class="notice" role="status">{{ notice }}</p>{% endif %}
+{% block main %}{% endblock %}
+</main>
+</body>
+</html>

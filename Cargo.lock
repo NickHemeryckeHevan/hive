@@ -377,6 +377,7 @@ name = "hive"
 version = "0.1.0"
 dependencies = [
  "futures-util",
+ "hive-admin",
  "hive-core",
  "hive-macros",
  "hive-session",
@@ -391,10 +392,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "hive-admin"
+version = "0.1.0"
+dependencies = [
+ "hive",
+ "hive-core",
+ "hive-session",
+ "hmac",
+ "minijinja",
+ "serde",
+ "serde_json",
+ "serde_urlencoded",
+ "sha2",
+ "tokio",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
 name = "hive-cli"
 version = "0.1.0"
 dependencies = [
  "clap",
+ "uuid",
 ]
 
 [[package]]

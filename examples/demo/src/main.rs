@@ -10,6 +10,55 @@ struct User {
     profile_url: String,
 }
 
+/// Managed in the admin panel at /admin/.
+#[derive(Debug, Clone, Serialize, Deserialize, AdminModel)]
+struct Article {
+    id: i64,
+    title: String,
+    #[admin(choices("draft", "review", "published"))]
+    status: String,
+    #[admin(help = "Shown on the home page")]
+    featured: bool,
+    #[admin(date)]
+    publish_on: Option<String>,
+    #[admin(optional)]
+    words: Option<u32>,
+    #[admin(long, optional, help = "Markdown is fine")]
+    body: String,
+}
+
+fn sample_articles() -> MemoryTable<Article> {
+    let article =
+        |id, title: &str, status: &str, featured, publish_on: Option<&str>, words| Article {
+            id,
+            title: title.into(),
+            status: status.into(),
+            featured,
+            publish_on: publish_on.map(Into::into),
+            words,
+            body: String::new(),
+        };
+    MemoryTable::new([
+        article(
+            1,
+            "Why bees dance",
+            "published",
+            true,
+            Some("2026-11-02"),
+            Some(1240),
+        ),
+        article(
+            2,
+            "Building with wax",
+            "review",
+            false,
+            Some("2027-01-15"),
+            Some(860),
+        ),
+        article(3, "Winter in the hive", "draft", false, None, None),
+    ])
+}
+
 #[derive(Debug, Deserialize)]
 struct LoginForm {
     username: String,
@@ -95,6 +144,11 @@ fn build_app(config: Config) -> Result<CompiledApp, HiveError> {
         .with(SessionConfig::default())
         .with(Templates::from_dir(resolve_asset_dir("templates")))
         .with(StaticFiles::new("/static", resolve_asset_dir("static")))
+        .with(
+            Admin::new()
+                .title("Hive demo")
+                .model::<Article>(sample_articles()),
+        )
         .register_blueprint(Blueprint::new("api").url_prefix("/api/v1"))
         .build()
 }
@@ -117,7 +171,12 @@ mod tests {
     use super::*;
 
     fn test_client() -> TestClient {
-        let app = build_app(Config::new().set("SECRET_KEY", "test")).unwrap();
+        let app = build_app(
+            Config::new()
+                .set("SECRET_KEY", "test")
+                .set("ADMIN_PASSWORD", "test"),
+        )
+        .unwrap();
         TestClient::new(app)
     }
 

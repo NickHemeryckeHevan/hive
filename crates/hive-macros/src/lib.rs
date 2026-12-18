@@ -10,6 +10,8 @@
 //! - **Self-registration**: routes and hooks are added by `App::build()`; `blueprint = api`
 //!   puts them on the registered blueprint named `api`.
 
+mod admin;
+
 use std::collections::HashSet;
 
 use proc_macro::TokenStream;
@@ -665,4 +667,32 @@ pub fn errorhandler(attr: TokenStream, item: TokenStream) -> TokenStream {
     };
     let func = parse_macro_input!(item as ItemFn);
     expand_hook(args, func, HookKind::Error(code)).into()
+}
+
+/// Describes a struct to the admin panel (`hive` feature `admin`).
+///
+/// ```ignore
+/// #[derive(Clone, Serialize, Deserialize, AdminModel)]
+/// struct Task {
+///     id: i64, // or another field with #[admin(id)]
+///     title: String,
+///     #[admin(long, optional, help = "Markdown is fine")]
+///     notes: String,
+///     #[admin(choices("open", "busy", "done"))]
+///     status: String,
+///     #[admin(hidden)]
+///     internal: Option<String>,
+/// }
+/// ```
+///
+/// On a field: `id`, `manual` (an id that people type in, instead of one your store makes),
+/// `title` (names the item in headings), `label = "..."`, `help = "..."`, `long`, `optional`,
+/// `readonly`, `hidden`, `date`, `datetime`, `choices("a", "b")`.
+/// On the struct: `name = "..."`, `plural = "..."`, `readonly`.
+#[proc_macro_derive(AdminModel, attributes(admin))]
+pub fn derive_admin_model(item: TokenStream) -> TokenStream {
+    let input = parse_macro_input!(item as syn::DeriveInput);
+    admin::expand(input)
+        .unwrap_or_else(|err| err.to_compile_error())
+        .into()
 }

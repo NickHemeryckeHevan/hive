@@ -14,6 +14,8 @@ templates = ["dep:hive-templates", "sessions"]
 static-files = ["dep:hive-static"]
 websockets = ["dep:hive-ws"]
 testing = ["dep:hive-testing"]
+# An admin panel like Django's. Not on by default.
+admin = ["dep:hive-admin", "macros", "sessions"]
 
 [dependencies]
 hive-core.workspace = true
@@ -21,6 +23,7 @@ hive-macros = { workspace = true, optional = true }
 hive-session = { workspace = true, optional = true }
 hive-templates = { workspace = true, optional = true }
 hive-static = { workspace = true, optional = true }
+hive-admin = { workspace = true, optional = true }
 hive-ws = { workspace = true, optional = true }
 hive-testing = { workspace = true, optional = true }
 

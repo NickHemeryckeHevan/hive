@@ -38,6 +38,7 @@ pub struct AppInner {
     pub(crate) teardown_hooks: Vec<TeardownHook>,
     pub(crate) error_handlers: HashMap<u16, ErrorHandlerFn>,
     pub(crate) blueprint_hooks: HashMap<String, BlueprintHooks>,
+    pub(crate) notes: Vec<String>,
 }
 
 /// Builder for a Hive web application (analogous to `Flask(__name__)`).
@@ -52,6 +53,7 @@ pub struct App {
     error_handlers: HashMap<u16, ErrorHandlerFn>,
     auto: bool,
     errors: Vec<String>,
+    notes: Vec<String>,
 }
 
 impl Default for App {
@@ -75,6 +77,7 @@ impl App {
             error_handlers: HashMap::new(),
             auto: true,
             errors: Vec::new(),
+            notes: Vec::new(),
         }
     }
 
@@ -106,11 +109,23 @@ impl App {
         self
     }
 
+    /// For components: log this when the server starts. (While the app is being put together
+    /// there may be no logger yet.)
+    pub fn note(mut self, message: impl Into<String>) -> Self {
+        self.notes.push(message.into());
+        self
+    }
+
     /// Attach a shared application state object. Handlers get it with `state::<T>()` or as a
     /// `State<T>` argument.
     pub fn state<T: Send + Sync + 'static>(self, value: T) -> Self {
         self.state.insert(value);
         self
+    }
+
+    /// State added so far. Lets a component check for another one it needs.
+    pub fn state_ref<T: Send + Sync + 'static>(&self) -> Option<Arc<T>> {
+        self.state.get::<T>()
     }
 
     /// Register a modular [`Component`] (e.g., sessions, templates, static files).
@@ -295,6 +310,7 @@ impl App {
                 teardown_hooks: self.teardown_hooks,
                 error_handlers: self.error_handlers,
                 blueprint_hooks,
+                notes: self.notes,
             }),
         })
     }
@@ -363,15 +379,18 @@ fn flatten_blueprint(
     };
     let full_prefix = join_paths(parent_prefix, &bp.url_prefix);
 
-    out_hooks.insert(
-        full_name.clone(),
-        BlueprintHooks {
-            before: bp.before_hooks,
-            after: bp.after_hooks,
-            teardown: bp.teardown_hooks,
-            error_handlers: bp.error_handlers,
-        },
-    );
+    let hooks = BlueprintHooks {
+        before: bp.before_hooks,
+        after: bp.after_hooks,
+        teardown: bp.teardown_hooks,
+        error_handlers: bp.error_handlers,
+    };
+    if out_hooks.insert(full_name.clone(), hooks).is_some() {
+        // The hooks of one (a login check!) would silently replace those of the other.
+        return Err(HiveError::Route(format!(
+            "two blueprints are both named `{full_name}`"
+        )));
+    }
 
     for spec in bp.routes {
         let full_rule = join_paths(&full_prefix, &spec.rule);
@@ -450,6 +469,11 @@ impl CompiledApp {
 
     pub fn config(&self) -> &Config {
         &self.inner.config
+    }
+
+    /// What components want to say when the server starts; see [`App::note`].
+    pub fn notes(&self) -> &[String] {
+        &self.inner.notes
     }
 
     pub fn routes(&self) -> Vec<RouteInfo> {

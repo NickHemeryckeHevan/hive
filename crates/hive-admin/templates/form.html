@@ -1,0 +1,49 @@
+{% extends "base.html" %}
+{% set heading = title or ("Add " ~ model.name|lower) %}
+{% block title %}{{ heading }} · {{ panel }}{% endblock %}
+{% block main %}
+<p class="crumb"><a href="{{ list_url }}">{{ model.plural }}</a></p>
+<h1>{{ heading }}</h1>
+{% if failed %}<p class="problem" role="alert">{{ problem or "Not saved yet: look at the marked fields." }}</p>{% endif %}
+<form method="post" class="card" novalidate>
+{% for i in inputs %}
+{% set id = "f-" ~ i.field.name %}
+{% set more %}{% if i.error %} aria-invalid="true"{% endif %}{% if i.error or i.field.help %} aria-describedby="{{ id }}-note"{% endif %}{% endset %}
+  <div class="field{% if i.error %} wrong{% endif %}">
+  {% if not i.editable %}
+    <span class="label">{{ i.field.label }}</span>
+    <div class="fixed">{{ ("Yes" if i.value == "true" else "No") if i.kind == "bool" else (i.value or "–") }}</div>
+  {% elif i.kind == "bool" %}
+    <label class="check"><input type="checkbox" name="{{ i.field.name }}" value="true"{% if i.value == "true" %} checked{% endif %}{{ more }}> {{ i.field.label }}</label>
+  {% else %}
+    <label for="{{ id }}">{{ i.field.label }}{% if i.field.optional %} <small>optional</small>{% endif %}</label>
+    {% if i.kind == "long" or i.kind == "json" %}
+    <textarea id="{{ id }}" name="{{ i.field.name }}" rows="{{ 8 if i.kind == 'long' else 5 }}"{% if i.kind == "json" %} class="code" spellcheck="false"{% endif %}{{ more }}>
+{{ i.value }}</textarea>
+    {% elif i.kind == "choice" or i.kind == "maybe" %}
+    <select id="{{ id }}" name="{{ i.field.name }}"{{ more }}>
+      {% if i.field.optional or i.value not in i.choices %}<option value="">–</option>{% endif %}
+      {% if i.kind == "maybe" %}
+      <option value="true"{% if i.value == "true" %} selected{% endif %}>Yes</option>
+      <option value="false"{% if i.value == "false" %} selected{% endif %}>No</option>
+      {% endif %}
+      {% for c in i.choices %}<option{% if c == i.value %} selected{% endif %}>{{ c }}</option>{% endfor %}
+    </select>
+    {% elif i.kind == "date" %}<input id="{{ id }}" type="date" name="{{ i.field.name }}" value="{{ i.value }}"{{ more }}>
+    {% elif i.kind == "datetime" %}<input id="{{ id }}" type="datetime-local" step="1" name="{{ i.field.name }}" value="{{ i.value }}"{{ more }}>
+    {% else %}<input id="{{ id }}" name="{{ i.field.name }}" value="{{ i.value }}"{% if i.kind == "number" %} inputmode="decimal" class="short"{% endif %}{{ more }}>
+    {% endif %}
+  {% endif %}
+  {% if i.error %}<p class="note bad" id="{{ id }}-note">{{ i.error }}</p>
+  {% elif i.field.help %}<p class="note" id="{{ id }}-note">{{ i.field.help }}</p>{% endif %}
+  </div>
+{% endfor %}
+{% if not model.readonly %}
+  <div class="actions">
+    <button class="main">Save</button>
+    {% if new %}<button name="_another" value="1">Save and add another</button>
+    {% else %}<a class="danger" href="{{ delete_url }}">Delete</a>{% endif %}
+  </div>
+{% endif %}
+</form>
+{% endblock %}

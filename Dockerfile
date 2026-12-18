@@ -30,7 +30,7 @@ COPY --from=builder /app/examples/demo/templates /app/templates
 COPY --from=builder /app/examples/demo/static /app/static
 
 USER hive
-# Also needs HIVE_SECRET_KEY when it runs: docker run -e HIVE_SECRET_KEY=...
+# Also needs HIVE_SECRET_KEY and HIVE_ADMIN_PASSWORD when it runs (docker run -e NAME=value).
 ENV HIVE_HOST=0.0.0.0
 ENV HIVE_PORT=5000
 ENV RUST_LOG=info

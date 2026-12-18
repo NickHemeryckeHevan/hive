@@ -64,6 +64,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let mut envs = vec![("HIVE_HOST", host), ("HIVE_PORT", port.to_string())];
             if debug {
                 envs.push(("HIVE_DEBUG", "1".to_string()));
+                if std::env::var_os("HIVE_SECRET_KEY").is_none() {
+                    // The same key for every restart, so you stay logged in.
+                    let key = format!("{}{}", uuid::Uuid::new_v4(), uuid::Uuid::new_v4());
+                    envs.push(("HIVE_SECRET_KEY", key));
+                }
                 run_and_watch(bin.as_deref(), &envs)?;
             } else {
                 exit_like(cargo("run", bin.as_deref()).envs(envs).status()?);

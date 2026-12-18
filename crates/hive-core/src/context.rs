@@ -163,10 +163,12 @@ impl Config {
                     Value::Bool(true)
                 } else if v.eq_ignore_ascii_case("false") {
                     Value::Bool(false)
-                } else if let Ok(num) = v.parse::<i64>() {
-                    Value::from(num)
                 } else {
-                    Value::String(v)
+                    match v.parse::<i64>() {
+                        // Not "007": that is a text that happens to have digits.
+                        Ok(num) if num.to_string() == v => Value::from(num),
+                        _ => Value::String(v),
+                    }
                 };
                 map.insert(stripped.to_uppercase(), parsed);
             }

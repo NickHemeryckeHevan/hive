@@ -11,7 +11,7 @@ name = "hive-demo"
 path = "src/main.rs"
 
 [dependencies]
-hive.workspace = true
+hive = { workspace = true, features = ["admin"] }
 serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true

@@ -1,0 +1,23 @@
+[package]
+name = "hive-admin"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Opt-in admin panel for Hive, in the spirit of Django's"
+
+[dependencies]
+hive-core.workspace = true
+hive-session.workspace = true
+hmac.workspace = true
+minijinja.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+serde_urlencoded.workspace = true
+sha2.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+hive = { workspace = true, features = ["admin"] }
