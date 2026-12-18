@@ -107,8 +107,13 @@ tracing-subscriber = {{ version = "0.3", features = ["env-filter"] }}
     let main_rs = r#"use hive::prelude::*;
 
 #[get("/")]
-async fn index(ctx: RenderContext) -> Result<Html<String>, HttpError> {
-    ctx.render_template("index.html", context! { title => "Welcome to Hive" })
+async fn index() -> Reply {
+    render_template!("index.html", title = "Welcome to Hive")
+}
+
+#[get("/hello/<name>")]
+async fn hello(name: String) -> Reply {
+    format!("Hello, {name}!")
 }
 
 #[tokio::main]
@@ -120,8 +125,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .with(SessionConfig::new("change-me-in-production"))
         .with(Templates::from_dir("templates"))
         .with(StaticFiles::new("/static", "static"))
-        .route(index)
-        .build()?;
+        .build()?; // routes marked #[get], #[post], … register themselves
 
     if std::env::var("HIVE_PRINT_ROUTES").is_ok() {
         print!("{}", app.format_routes_table());

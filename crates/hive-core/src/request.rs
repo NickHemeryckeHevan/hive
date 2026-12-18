@@ -153,4 +153,29 @@ impl HookContext {
     pub fn url_for(&self, endpoint: &str, params: &[(&str, &str)]) -> Result<String, HttpError> {
         self.app.router.registry().url_for(endpoint, params)
     }
+
+    /// The app's endpoint registry (what `url_for` builds from).
+    pub fn app_router_registry(&self) -> Arc<crate::router::EndpointRegistry> {
+        self.app.router.registry()
+    }
+
+    /// A request header as text, like Flask's `request.headers.get(name)`.
+    pub fn header(&self, name: &str) -> Option<&str> {
+        self.headers.get(name).and_then(|v| v.to_str().ok())
+    }
+
+    /// One query-string value, like Flask's `request.args.get(name)`.
+    pub fn arg(&self, name: &str) -> Option<String> {
+        serde_urlencoded::from_str::<Vec<(String, String)>>(self.uri.query().unwrap_or(""))
+            .ok()?
+            .into_iter()
+            .find(|(k, _)| k == name)
+            .map(|(_, v)| v)
+    }
+
+    /// The whole query string parsed into `T`, like Flask's `request.args`.
+    pub fn args<T: DeserializeOwned>(&self) -> Result<T, HttpError> {
+        serde_urlencoded::from_str(self.uri.query().unwrap_or(""))
+            .map_err(|e| HttpError::bad_request(format!("invalid query string: {e}")))
+    }
 }

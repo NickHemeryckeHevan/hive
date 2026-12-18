@@ -1,110 +1,244 @@
+//! Flask-style attribute macros for Hive: `#[get]`, `#[post]`, `#[route]`, …,
+//! `#[before_request]`, `#[after_request]` and `#[errorhandler]`.
+//!
+//! What they do on top of plain functions:
+//! - **Route values as arguments**: in `#[get("/users/<int:id>")]`, an argument named `id`
+//!   (`id: i64`) is filled from the URL. No `Path(id): Path<i64>` needed.
+//! - **`-> Reply` bodies**: a handler returning `Reply` may end with (or `return`) anything
+//!   that turns into a response, and use `?` on any error.
+//! - **Self-registration**: routes and hooks are added by `App::build()`; `blueprint = api`
+//!   puts them on the registered blueprint named `api`.
+
+use std::collections::HashSet;
+
 use proc_macro::TokenStream;
+use proc_macro2::{Span, TokenStream as TokenStream2};
 use quote::{format_ident, quote};
 use syn::parse::{Parse, ParseStream};
-use syn::{Expr, ExprArray, ItemFn, Lit, LitStr, MetaNameValue, Token, parse_macro_input};
+use syn::visit_mut::VisitMut;
+use syn::{
+    Expr, ExprArray, ExprAsync, ExprClosure, ExprReturn, FnArg, Item, ItemFn, Lit, LitInt, LitStr,
+    Pat, ReturnType, Stmt, Token, Type, parse_macro_input, parse_quote,
+};
 
-struct RouteArgs {
-    rule: LitStr,
-    methods: Vec<String>,
+// ---------------------------------------------------------------------------------------------
+// Attribute arguments: optional literals first (`"/path"`, `404`), then `key = value` pairs.
+
+#[derive(Default)]
+struct AttrArgs {
+    literals: Vec<Lit>,
+    methods: Option<Vec<String>>,
     endpoint: Option<LitStr>,
+    blueprint: Option<String>,
 }
 
-impl Parse for RouteArgs {
+impl Parse for AttrArgs {
     fn parse(input: ParseStream) -> syn::Result<Self> {
-        let rule: LitStr = input.parse()?;
-        let mut methods = Vec::new();
-        let mut endpoint = None;
-
-        while input.peek(Token![,]) {
-            let _comma: Token![,] = input.parse()?;
+        let mut args = AttrArgs::default();
+        while !input.is_empty() {
+            if input.peek(Lit) {
+                args.literals.push(input.parse()?);
+            } else {
+                let key: syn::Ident = input.parse()?;
+                let _eq: Token![=] = input.parse()?;
+                let value: Expr = input.parse()?;
+                match key.to_string().as_str() {
+                    "methods" => args.methods = Some(parse_methods(value)?),
+                    "endpoint" => match value {
+                        Expr::Lit(syn::ExprLit {
+                            lit: Lit::Str(s), ..
+                        }) => args.endpoint = Some(s),
+                        other => {
+                            return Err(syn::Error::new_spanned(
+                                other,
+                                "endpoint must be a string, e.g. endpoint = \"home\"",
+                            ));
+                        }
+                    },
+                    "blueprint" => args.blueprint = Some(blueprint_name(&value)?),
+                    _ => {
+                        return Err(syn::Error::new_spanned(
+                            key,
+                            "expected `methods`, `endpoint` or `blueprint`",
+                        ));
+                    }
+                }
+            }
             if input.is_empty() {
                 break;
             }
-            let nv: MetaNameValue = input.parse()?;
-            if nv.path.is_ident("methods") {
-                if let Expr::Array(ExprArray { elems, .. }) = nv.value {
-                    for elem in elems {
-                        if let Expr::Lit(ref lit) = elem
-                            && let Lit::Str(ref s) = lit.lit
-                        {
-                            methods.push(s.value().to_uppercase());
-                            continue;
-                        }
-                        return Err(syn::Error::new_spanned(
-                            elem,
-                            "methods entries must be string literals like \"GET\"",
-                        ));
-                    }
-                } else {
-                    return Err(syn::Error::new_spanned(
-                        nv.value,
-                        "methods must be an array of strings, e.g. methods = [\"GET\", \"POST\"]",
-                    ));
-                }
-            } else if nv.path.is_ident("endpoint") {
-                if let Expr::Lit(ref lit) = nv.value
-                    && let Lit::Str(ref s) = lit.lit
-                {
-                    endpoint = Some(s.clone());
-                    continue;
-                }
-                return Err(syn::Error::new_spanned(
-                    nv.value,
-                    "endpoint must be a string literal",
-                ));
-            } else {
-                return Err(syn::Error::new_spanned(
-                    nv.path,
-                    "expected `methods` or `endpoint`",
-                ));
-            }
+            let _comma: Token![,] = input.parse()?;
         }
-
-        if methods.is_empty() {
-            methods.push("GET".to_string());
-        }
-
-        Ok(Self {
-            rule,
-            methods,
-            endpoint,
-        })
+        Ok(args)
     }
 }
 
-struct MethodRouteArgs {
-    rule: LitStr,
-    endpoint: Option<LitStr>,
+fn parse_methods(value: Expr) -> syn::Result<Vec<String>> {
+    let Expr::Array(ExprArray { elems, .. }) = value else {
+        return Err(syn::Error::new_spanned(
+            value,
+            "methods must be an array of strings, e.g. methods = [\"GET\", \"POST\"]",
+        ));
+    };
+    elems
+        .into_iter()
+        .map(|elem| match elem {
+            Expr::Lit(syn::ExprLit {
+                lit: Lit::Str(s), ..
+            }) => Ok(s.value().to_uppercase()),
+            other => Err(syn::Error::new_spanned(
+                other,
+                "methods entries must be strings like \"GET\"",
+            )),
+        })
+        .collect()
 }
 
-impl Parse for MethodRouteArgs {
-    fn parse(input: ParseStream) -> syn::Result<Self> {
-        let rule: LitStr = input.parse()?;
-        let mut endpoint = None;
+/// `blueprint = api`, `blueprint = admin.users` or `blueprint = "api"`.
+fn blueprint_name(value: &Expr) -> syn::Result<String> {
+    match value {
+        Expr::Lit(syn::ExprLit {
+            lit: Lit::Str(s), ..
+        }) => Ok(s.value()),
+        Expr::Path(_) | Expr::Field(_) => Ok(quote!(#value).to_string().replace(' ', "")),
+        other => Err(syn::Error::new_spanned(
+            other,
+            "blueprint must be a name, e.g. blueprint = api",
+        )),
+    }
+}
 
-        while input.peek(Token![,]) {
-            let _comma: Token![,] = input.parse()?;
-            if input.is_empty() {
-                break;
-            }
-            let nv: MetaNameValue = input.parse()?;
-            if nv.path.is_ident("endpoint") {
-                if let Expr::Lit(ref lit) = nv.value
-                    && let Lit::Str(ref s) = lit.lit
-                {
-                    endpoint = Some(s.clone());
-                    continue;
-                }
-                return Err(syn::Error::new_spanned(
-                    nv.value,
-                    "endpoint must be a string literal",
-                ));
-            } else {
-                return Err(syn::Error::new_spanned(nv.path, "expected `endpoint`"));
-            }
+fn blueprint_tokens(bp: &Option<String>) -> TokenStream2 {
+    match bp {
+        Some(name) => quote!(::core::option::Option::Some(#name)),
+        None => quote!(::core::option::Option::None),
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// `-> Reply` bodies: wrap the tail and every `return` so any response-like value is accepted.
+
+fn returns_reply(func: &ItemFn) -> bool {
+    let ReturnType::Type(_, ty) = &func.sig.output else {
+        return false;
+    };
+    let Type::Path(tp) = ty.as_ref() else {
+        return false;
+    };
+    tp.path
+        .segments
+        .last()
+        .is_some_and(|seg| seg.ident == "Reply" && seg.arguments.is_empty())
+}
+
+/// `Ok(x)` → `Ok(x.into_response())`, `Err(e)` → `Err(e.into())`, anything else →
+/// `IntoHandlerResult::into_handler_result(x)`.
+fn wrap_reply_expr(expr: Expr) -> Expr {
+    if let Expr::Call(call) = &expr
+        && let Expr::Path(p) = call.func.as_ref()
+        && p.path.segments.len() == 1
+        && call.args.len() == 1
+    {
+        let arg = &call.args[0];
+        let name = p.path.segments[0].ident.to_string();
+        if name == "Ok" {
+            return parse_quote!(::core::result::Result::Ok(
+                hive_core::IntoResponse::into_response(#arg)
+            ));
         }
+        if name == "Err" {
+            return parse_quote!(::core::result::Result::Err(::core::convert::Into::into(#arg)));
+        }
+    }
+    parse_quote!(hive_core::IntoHandlerResult::into_handler_result(#expr))
+}
 
-        Ok(Self { rule, endpoint })
+/// `abort!(...)` and `return ...` already leave the function; don't wrap them again.
+fn is_diverging(expr: &Expr) -> bool {
+    match expr {
+        Expr::Return(_) => true,
+        Expr::Macro(m) => m
+            .mac
+            .path
+            .segments
+            .last()
+            .is_some_and(|s| s.ident == "abort"),
+        _ => false,
+    }
+}
+
+struct ReturnWrapper;
+
+impl VisitMut for ReturnWrapper {
+    // `return` inside these belongs to them, not to the handler.
+    fn visit_expr_closure_mut(&mut self, _: &mut ExprClosure) {}
+    fn visit_expr_async_mut(&mut self, _: &mut ExprAsync) {}
+    fn visit_item_mut(&mut self, _: &mut Item) {}
+
+    fn visit_expr_return_mut(&mut self, ret: &mut ExprReturn) {
+        let inner = match ret.expr.take() {
+            Some(e) => {
+                let mut e = *e;
+                self.visit_expr_mut(&mut e);
+                e
+            }
+            None => parse_quote!(()),
+        };
+        ret.expr = Some(Box::new(wrap_reply_expr(inner)));
+    }
+}
+
+fn rewrite_reply_body(func: &mut ItemFn) {
+    ReturnWrapper.visit_block_mut(&mut func.block);
+    match func.block.stmts.last_mut() {
+        Some(Stmt::Expr(tail, None)) if !is_diverging(tail) => {
+            let inner = tail.clone();
+            *tail = wrap_reply_expr(inner);
+        }
+        Some(Stmt::Expr(_, None)) => {}
+        _ => func.block.stmts.push(Stmt::Expr(
+            parse_quote!(hive_core::IntoHandlerResult::into_handler_result(())),
+            None,
+        )),
+    }
+    func.attrs.push(parse_quote!(#[allow(unreachable_code)]));
+}
+
+// ---------------------------------------------------------------------------------------------
+// Routes
+
+/// Names of the `<converter:name>` / `<name>` parts of a Flask-style rule.
+fn rule_param_names(rule: &str) -> HashSet<String> {
+    let mut names = HashSet::new();
+    let mut rest = rule;
+    while let Some(start) = rest.find('<') {
+        let Some(len) = rest[start..].find('>') else {
+            break;
+        };
+        let inside = &rest[start + 1..start + len];
+        let name = inside.rsplit(':').next().unwrap_or(inside).trim();
+        if !name.is_empty() {
+            names.insert(name.to_string());
+        }
+        rest = &rest[start + len + 1..];
+    }
+    names
+}
+
+/// Plain value types that can only come from the URL (not extractors).
+fn looks_like_url_value(ty: &Type) -> bool {
+    const PLAIN: &[&str] = &[
+        "i8", "i16", "i32", "i64", "i128", "isize", "u8", "u16", "u32", "u64", "u128", "usize",
+        "f32", "f64", "bool", "char", "String", "Uuid",
+    ];
+    match ty {
+        Type::Path(tp) => {
+            tp.qself.is_none()
+                && tp.path.segments.last().is_some_and(|seg| {
+                    seg.arguments.is_empty() && PLAIN.contains(&seg.ident.to_string().as_str())
+                })
+        }
+        _ => false,
     }
 }
 
@@ -112,61 +246,171 @@ fn expand_route(
     rule: LitStr,
     methods: Vec<String>,
     endpoint: Option<LitStr>,
+    blueprint: Option<String>,
     mut func: ItemFn,
-) -> TokenStream {
-    let vis = func.vis.clone();
+) -> TokenStream2 {
+    if func.sig.asyncness.is_none() {
+        return syn::Error::new_spanned(func.sig.fn_token, "route handlers must be `async fn`")
+            .to_compile_error();
+    }
+
+    // The handler stays a normal function with its own name (callable, e.g. from tests).
     let fn_ident = func.sig.ident.clone();
-    let inner_ident = format_ident!("__hive_handler_{}", fn_ident);
     let endpoint_str = endpoint
         .map(|s| s.value())
         .unwrap_or_else(|| fn_ident.to_string());
 
-    func.sig.ident = inner_ident.clone();
-    func.vis = syn::Visibility::Inherited;
+    if returns_reply(&func) {
+        rewrite_reply_body(&mut func);
+    }
+
+    // Arguments named like a route value (`id` for `<int:id>`) are filled from the URL.
+    let params = rule_param_names(&rule.value());
+    let mut wrapper_args = Vec::new(); // extractor args the wrapper takes (in order)
+    let mut path_lets = Vec::new(); // `let __hive_a0: T = path.get("id")?;`
+    let mut call_args = Vec::new(); // what the wrapper passes to the handler, in order
+    let mut uses_path = false;
+
+    for (i, input) in func.sig.inputs.iter().enumerate() {
+        let FnArg::Typed(arg) = input else {
+            return syn::Error::new_spanned(input, "route handlers can't take `self`")
+                .to_compile_error();
+        };
+        let ty = &arg.ty;
+        let local = format_ident!("__hive_a{}", i);
+        let path_name = match arg.pat.as_ref() {
+            Pat::Ident(pi) if params.contains(&pi.ident.to_string()) => Some(pi.ident.to_string()),
+            _ => None,
+        };
+        if path_name.is_none()
+            && let Pat::Ident(pi) = arg.pat.as_ref()
+            && looks_like_url_value(ty)
+        {
+            let mut known: Vec<_> = params.iter().map(|p| format!("`{p}`")).collect();
+            known.sort();
+            let hint = if known.is_empty() {
+                "the rule has no values".to_string()
+            } else {
+                format!("the rule has {}", known.join(", "))
+            };
+            return syn::Error::new_spanned(
+                &pi.ident,
+                format!(
+                    "`{}` is not a value in the URL rule \"{}\" ({hint}); name the argument \
+                     like the `<...>` part, or use an extractor such as `Query<T>`",
+                    pi.ident,
+                    rule.value()
+                ),
+            )
+            .to_compile_error();
+        }
+        match path_name {
+            Some(name) => {
+                uses_path = true;
+                path_lets.push(quote! { let #local: #ty = __hive_path.get::<#ty>(#name)?; });
+            }
+            None => wrapper_args.push(quote! { #local: #ty }),
+        }
+        call_args.push(local);
+    }
+
+    let (wrapper, handler_expr) = if uses_path {
+        let wrap_ident = format_ident!("__hive_wrap_{}", fn_ident);
+        let wrapper = quote! {
+            #[doc(hidden)]
+            #[allow(non_snake_case)]
+            async fn #wrap_ident(
+                __hive_path: hive_core::PathParams,
+                #(#wrapper_args),*
+            ) -> hive_core::Reply {
+                #(#path_lets)*
+                hive_core::IntoHandlerResult::into_handler_result(
+                    #fn_ident(#(#call_args),*).await
+                )
+            }
+        };
+        (wrapper, quote!(hive_core::into_erased(#wrap_ident)))
+    } else {
+        (quote!(), quote!(hive_core::into_erased(#fn_ident)))
+    };
 
     let method_exprs = methods.iter().map(|m| {
-        quote! {
-            hive_core::Method::from_bytes(#m.as_bytes()).expect("valid HTTP method")
-        }
+        quote! { hive_core::Method::from_bytes(#m.as_bytes()).expect("valid HTTP method") }
     });
+    let bp = blueprint_tokens(&blueprint);
 
-    let expanded = quote! {
-        #[allow(non_camel_case_types)]
-        #vis struct #fn_ident;
-
+    quote! {
         #func
 
-        impl hive_core::IntoRouteSpec for #fn_ident {
-            fn into_route_spec(self) -> hive_core::RouteSpec {
+        #wrapper
+
+        const _: () = {
+            fn __hive_id() -> ::std::any::TypeId {
+                hive_core::type_id_of(&#fn_ident)
+            }
+            fn __hive_make() -> hive_core::RouteSpec {
                 hive_core::RouteSpec {
                     rule: #rule.to_string(),
                     methods: vec![#(#method_exprs),*],
                     endpoint: #endpoint_str.to_string(),
-                    handler: hive_core::into_erased(#inner_ident),
+                    handler: #handler_expr,
+                    source: ::core::option::Option::Some(__hive_id()),
                 }
             }
-        }
-    };
-
-    TokenStream::from(expanded)
+            hive_core::inventory::submit! {
+                hive_core::AutoRoute { blueprint: #bp, id: __hive_id, make: __hive_make }
+            }
+        };
+    }
 }
 
-/// Flask-style general route attribute:
-/// `#[route("/items/<int:id>", methods = ["GET", "POST"])]`
+fn route_with_methods(
+    attr: TokenStream,
+    item: TokenStream,
+    fixed_method: Option<&str>,
+) -> TokenStream {
+    let args = parse_macro_input!(attr as AttrArgs);
+    let func = parse_macro_input!(item as ItemFn);
+
+    let rule = match args.literals.as_slice() {
+        [Lit::Str(s)] => s.clone(),
+        _ => {
+            return syn::Error::new(
+                Span::call_site(),
+                "expected the URL rule first, e.g. #[get(\"/users/<int:id>\")]",
+            )
+            .to_compile_error()
+            .into();
+        }
+    };
+    let methods = match (fixed_method, args.methods) {
+        (Some(m), None) => vec![m.to_string()],
+        (Some(_), Some(_)) => {
+            return syn::Error::new(
+                Span::call_site(),
+                "`methods` only goes with #[route(...)]; #[get]/#[post]/… already set it",
+            )
+            .to_compile_error()
+            .into();
+        }
+        (None, Some(ms)) if !ms.is_empty() => ms,
+        (None, _) => vec!["GET".to_string()],
+    };
+    expand_route(rule, methods, args.endpoint, args.blueprint, func).into()
+}
+
+/// Flask-style route: `#[route("/items/<int:id>", methods = ["GET", "POST"], blueprint = api)]`.
 #[proc_macro_attribute]
 pub fn route(attr: TokenStream, item: TokenStream) -> TokenStream {
-    let args = parse_macro_input!(attr as RouteArgs);
-    let func = parse_macro_input!(item as ItemFn);
-    expand_route(args.rule, args.methods, args.endpoint, func)
+    route_with_methods(attr, item, None)
 }
 
 macro_rules! define_method_macro {
     ($name:ident, $method:literal) => {
+        #[doc = concat!("`#[", stringify!($name), "(\"/path\", blueprint = name)]`: a ", $method, " route.")]
         #[proc_macro_attribute]
         pub fn $name(attr: TokenStream, item: TokenStream) -> TokenStream {
-            let args = parse_macro_input!(attr as MethodRouteArgs);
-            let func = parse_macro_input!(item as ItemFn);
-            expand_route(args.rule, vec![$method.to_string()], args.endpoint, func)
+            route_with_methods(attr, item, Some($method))
         }
     };
 }
@@ -177,3 +421,112 @@ define_method_macro!(put, "PUT");
 define_method_macro!(delete, "DELETE");
 define_method_macro!(patch, "PATCH");
 define_method_macro!(head, "HEAD");
+
+// ---------------------------------------------------------------------------------------------
+// Hooks
+
+enum HookKind {
+    Before,
+    After,
+    Error(LitInt),
+}
+
+fn expand_hook(args: AttrArgs, mut func: ItemFn, kind: HookKind) -> TokenStream2 {
+    if func.sig.asyncness.is_none() {
+        return syn::Error::new_spanned(func.sig.fn_token, "hooks must be `async fn`")
+            .to_compile_error();
+    }
+    if matches!(kind, HookKind::Error(_)) && returns_reply(&func) {
+        rewrite_reply_body(&mut func);
+    }
+    let fn_ident = &func.sig.ident;
+    let bp = blueprint_tokens(&args.blueprint);
+
+    let (ret_ty, make_body, variant) = match &kind {
+        HookKind::Before => (
+            quote!(hive_core::hooks::BeforeHook),
+            quote!(hive_core::before_hook_from_fn(#fn_ident)),
+            quote!(hive_core::AutoHookKind::Before(__hive_make)),
+        ),
+        HookKind::After => (
+            quote!(hive_core::hooks::AfterHook),
+            quote!(hive_core::after_hook_from_fn(#fn_ident)),
+            quote!(hive_core::AutoHookKind::After(__hive_make)),
+        ),
+        HookKind::Error(code) => (
+            quote!(hive_core::hooks::ErrorHandlerFn),
+            quote!(hive_core::error_handler_from_fn(#fn_ident)),
+            quote!(hive_core::AutoHookKind::Error(#code, __hive_make)),
+        ),
+    };
+
+    quote! {
+        #func
+
+        const _: () = {
+            fn __hive_make() -> #ret_ty {
+                #make_body
+            }
+            hive_core::inventory::submit! {
+                hive_core::AutoHook { blueprint: #bp, kind: #variant }
+            }
+        };
+    }
+}
+
+fn no_literals(args: &AttrArgs, what: &str) -> Option<TokenStream> {
+    (!args.literals.is_empty()).then(|| {
+        syn::Error::new(
+            Span::call_site(),
+            format!("{what} only takes `blueprint = name`"),
+        )
+        .to_compile_error()
+        .into()
+    })
+}
+
+/// Runs before every request (or every request of `blueprint = name`), like Flask's
+/// `@app.before_request`. `async fn f()`, optionally returning `Option<Response>`
+/// (`Some` answers the request right away) or a `Result` of those.
+#[proc_macro_attribute]
+pub fn before_request(attr: TokenStream, item: TokenStream) -> TokenStream {
+    let args = parse_macro_input!(attr as AttrArgs);
+    if let Some(err) = no_literals(&args, "#[before_request]") {
+        return err;
+    }
+    let func = parse_macro_input!(item as ItemFn);
+    expand_hook(args, func, HookKind::Before).into()
+}
+
+/// Runs after every request, like Flask's `@app.after_request`:
+/// `async fn f(resp: Response) -> Response`.
+#[proc_macro_attribute]
+pub fn after_request(attr: TokenStream, item: TokenStream) -> TokenStream {
+    let args = parse_macro_input!(attr as AttrArgs);
+    if let Some(err) = no_literals(&args, "#[after_request]") {
+        return err;
+    }
+    let func = parse_macro_input!(item as ItemFn);
+    expand_hook(args, func, HookKind::After).into()
+}
+
+/// Error page for one status code, like Flask's `@app.errorhandler(404)`. The page gets that
+/// status unless it returns its own (`(body, 200)`):
+/// `#[errorhandler(404, blueprint = api)] async fn not_found(err: HttpError) -> Reply`.
+#[proc_macro_attribute]
+pub fn errorhandler(attr: TokenStream, item: TokenStream) -> TokenStream {
+    let args = parse_macro_input!(attr as AttrArgs);
+    let code = match args.literals.as_slice() {
+        [Lit::Int(code)] => code.clone(),
+        _ => {
+            return syn::Error::new(
+                Span::call_site(),
+                "expected a status code first, e.g. #[errorhandler(404)]",
+            )
+            .to_compile_error()
+            .into();
+        }
+    };
+    let func = parse_macro_input!(item as ItemFn);
+    expand_hook(args, func, HookKind::Error(code)).into()
+}

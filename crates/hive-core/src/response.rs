@@ -164,6 +164,31 @@ impl Response {
         self
     }
 
+    /// Set a header from plain strings: `resp.header("x-api-version", "1")`.
+    /// An invalid name or value is logged and skipped.
+    pub fn header<K, V>(mut self, name: K, value: V) -> Self
+    where
+        K: TryInto<HeaderName>,
+        V: TryInto<HeaderValue>,
+    {
+        self.set_header(name, value);
+        self
+    }
+
+    /// In-place form of [`Response::header`].
+    pub fn set_header<K, V>(&mut self, name: K, value: V)
+    where
+        K: TryInto<HeaderName>,
+        V: TryInto<HeaderValue>,
+    {
+        match (name.try_into(), value.try_into()) {
+            (Ok(n), Ok(v)) => {
+                self.headers_mut().insert(n, v);
+            }
+            _ => tracing::warn!("skipped invalid response header"),
+        }
+    }
+
     pub fn append_header(mut self, name: HeaderName, value: HeaderValue) -> Self {
         self.headers_mut().append(name, value);
         self
@@ -271,6 +296,13 @@ impl<T: Serialize> IntoResponse for Json<T> {
             Err(err) => crate::error::HttpError::internal(format!("json serialize error: {err}"))
                 .into_response(),
         }
+    }
+}
+
+/// Returning a `json!({...})` value sends JSON, like returning a dict in Flask.
+impl IntoResponse for serde_json::Value {
+    fn into_response(self) -> Response {
+        Json(self).into_response()
     }
 }
 

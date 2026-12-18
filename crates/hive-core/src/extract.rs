@@ -215,6 +215,29 @@ impl<T: FromRequestParts + 'static> FromRequestParts for Result<T, HttpError> {
     }
 }
 
+/// All path values of the matched route, by name. Used by the route macros to fill
+/// plain handler arguments like `id: i64` from `<int:id>`.
+#[derive(Debug, Clone, Default)]
+pub struct PathParams(pub std::collections::HashMap<String, String>);
+
+impl PathParams {
+    /// Parse one path value into `T` (`i64`, `String`, `Uuid`, …).
+    pub fn get<T: DeserializeOwned>(&self, name: &str) -> Result<T, HttpError> {
+        let raw = self.0.get(name).ok_or_else(|| {
+            HttpError::internal(format!("route has no path value named `{name}`"))
+        })?;
+        deserialize_single_param::<T>(raw)
+            .map_err(|e| HttpError::bad_request(format!("invalid path value `{name}`: {e}")))
+    }
+}
+
+impl FromRequestParts for PathParams {
+    fn from_request_parts(parts: &mut RequestParts) -> BoxFuture<'_, Result<Self, HttpError>> {
+        let params = parts.path_params.clone();
+        Box::pin(async move { Ok(PathParams(params)) })
+    }
+}
+
 // --- Built-in FromRequest (body-consuming) extractors ---
 
 impl FromRequest for Request {
@@ -236,6 +259,13 @@ impl FromRequest for String {
             String::from_utf8(bytes.to_vec())
                 .map_err(|e| HttpError::bad_request(format!("body is not valid UTF-8: {e}")))
         })
+    }
+}
+
+impl<T> Deref for Json<T> {
+    type Target = T;
+    fn deref(&self) -> &Self::Target {
+        &self.0
     }
 }
 

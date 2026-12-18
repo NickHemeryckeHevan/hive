@@ -191,6 +191,43 @@ impl RenderContext {
     }
 }
 
+impl RenderContext {
+    /// The render context of the current request (see `hive::request()`).
+    pub fn current() -> Result<Self, HttpError> {
+        let ctx = hive_core::try_request()
+            .ok_or_else(|| HttpError::internal("render_template() called outside a request"))?;
+        let engine = ctx.state::<TemplateEngine>().ok_or_else(|| {
+            HttpError::internal(
+                "Templates component not registered; add `.with(Templates::from_dir(...))` to App",
+            )
+        })?;
+        Ok(RenderContext {
+            engine,
+            g: ctx.g.clone(),
+            config: ctx.app.config.clone(),
+            url_for: UrlFor(ctx.app_router_registry()),
+            session: ctx.extensions.get::<Session>().map(|s| (*s).clone()),
+        })
+    }
+}
+
+/// Render a template for the current request, like Flask's `render_template()`.
+/// The [`render_template!`] macro is the short form.
+pub fn render_template<S: Serialize>(name: &str, ctx: S) -> Result<Html<String>, HttpError> {
+    RenderContext::current()?.render_template(name, ctx)
+}
+
+/// `render_template!("index.html", title = "Home", user)`.
+///
+/// Ends with `?`: a missing or broken template becomes a 500 in a handler returning `Reply`.
+/// Call [`render_template()`] to handle the error yourself.
+#[macro_export]
+macro_rules! render_template {
+    ($name:expr $(, $key:ident $(= $val:expr)?)* $(,)?) => {
+        $crate::render_template($name, $crate::context! { $($key $(=> $val)?),* })?
+    };
+}
+
 impl FromRequestParts for RenderContext {
     fn from_request_parts(parts: &mut RequestParts) -> BoxFuture<'_, Result<Self, HttpError>> {
         let engine = parts.state::<TemplateEngine>();

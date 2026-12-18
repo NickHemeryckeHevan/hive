@@ -2,7 +2,6 @@ use std::path::PathBuf;
 
 use hive::prelude::*;
 use serde::{Deserialize, Serialize};
-use serde_json::json;
 
 #[derive(Debug, Serialize, Deserialize)]
 struct User {
@@ -22,94 +21,79 @@ struct EchoPayload {
 }
 
 #[get("/")]
-async fn index(ctx: RenderContext) -> Result<Html<String>, HttpError> {
-    ctx.render_template("index.html", context! { title => "Hive — Home" })
+async fn index() -> Reply {
+    render_template!("index.html", title = "Hive — Home")
 }
 
 #[post("/login")]
-async fn login(
-    session: Session,
-    url_for: UrlFor,
-    Form(form): Form<LoginForm>,
-) -> Result<Redirect, HttpError> {
+async fn login(form: Form<LoginForm>) -> Reply {
     if form.username.trim().is_empty() {
-        return Err(abort(400, "Username is required"));
+        abort!(400, "Username is required");
     }
-    session.set("user", &form.username)?;
-    session.flash("success", format!("Welcome back, {}!", form.username));
-    Ok(redirect(url_for.build("index", &[])?))
+    session().set("user", &form.username)?;
+    flash!("success", "Welcome back, {}!", form.username);
+    redirect(url_for!("index"))
 }
 
 #[post("/logout")]
-async fn logout(session: Session, url_for: UrlFor) -> Result<Redirect, HttpError> {
-    session.clear();
-    Ok(redirect(url_for.build("index", &[])?))
+async fn logout() -> Reply {
+    session().clear();
+    redirect(url_for!("index"))
 }
 
-#[get("/users/<int:id>")]
-async fn get_user(Path(id): Path<i64>, url_for: UrlFor) -> Result<Json<User>, HttpError> {
+#[before_request]
+async fn tag_request() {
+    g().set_str("request_tag", "hive-req");
+}
+
+// --- JSON API, mounted at /api/v1 by the `api` blueprint in `build_app` ---
+
+#[get("/users/<int:id>", blueprint = api)]
+async fn get_user(id: i64) -> Reply {
     if id <= 0 {
-        return Err(abort(404, "User not found"));
+        abort!(404, "User not found");
     }
-    let profile_url = url_for.build("api.get_user", &[("id", &id.to_string())])?;
-    Ok(jsonify(User {
+    Json(User {
         id,
         name: format!("User #{id}"),
-        profile_url,
-    }))
+        profile_url: url_for!("api.get_user", id = id),
+    })
 }
 
-#[post("/echo")]
-async fn echo(Json(payload): Json<EchoPayload>) -> (Json<EchoPayload>, u16) {
-    (Json(payload), 201)
+#[post("/echo", blueprint = api)]
+async fn echo(payload: Json<EchoPayload>) -> Reply {
+    (payload, 201)
+}
+
+#[after_request(blueprint = api)]
+async fn api_version(resp: Response) -> Response {
+    resp.header("x-api-version", "1")
+}
+
+#[errorhandler(404, blueprint = api)]
+async fn api_not_found(err: HttpError) -> Reply {
+    (json!({ "api_error": err.message, "status": 404 }), 404)
 }
 
 #[get("/health")]
-async fn health() -> Json<serde_json::Value> {
-    jsonify(json!({ "status": "ok", "framework": "hive" }))
+async fn health() -> Reply {
+    json!({ "status": "ok", "framework": "hive" })
 }
 
 fn build_app(templates_dir: PathBuf, static_dir: PathBuf) -> Result<CompiledApp, HiveError> {
-    let api_bp = Blueprint::new("api")
-        .url_prefix("/api/v1")
-        .route(get_user)
-        .route(echo)
-        .after_request(|_ctx, resp| async move {
-            Ok(resp.with_header(
-                HeaderName::from_static("x-api-version"),
-                HeaderValue::from_static("1"),
-            ))
-        })
-        .error_handler(404, |_ctx, err| async move {
-            (
-                jsonify(json!({
-                    "api_error": err.message,
-                    "status": 404
-                })),
-                404,
-            )
-        });
-
     let config = Config::from_env();
     let secret = config
         .secret_key()
         .unwrap_or("dev-insecure-secret-key-change-me")
         .to_string();
 
+    // Routes and hooks above register themselves; only the blueprint's prefix is set here.
     App::new()
         .config(config)
         .with(SessionConfig::new(secret))
         .with(Templates::from_dir(templates_dir))
         .with(StaticFiles::new("/static", static_dir))
-        .before_request(|ctx| async move {
-            ctx.g.set_str("request_tag", "hive-req");
-            Ok(None)
-        })
-        .route(index)
-        .route(login)
-        .route(logout)
-        .route(health)
-        .register_blueprint(api_bp)
+        .register_blueprint(Blueprint::new("api").url_prefix("/api/v1"))
         .build()
 }
 

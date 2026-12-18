@@ -9,6 +9,13 @@ use crate::extract::{BoxFuture, FromRequest, FromRequestParts};
 use crate::request::Request;
 use crate::response::{IntoResponse, Response};
 
+/// Return type for Flask-style handlers: `async fn index() -> Reply { "Hello" }`.
+///
+/// With the route macros, a handler declared `-> Reply` can end with (or `return`) anything
+/// that turns into a response: a string, `json!({...})`, `Html(...)`, `redirect(...)`,
+/// `(body, 201)`, … and use `?` on any error.
+pub type Reply = Result<Response, HttpError>;
+
 /// Trait for handler return types: either any [`IntoResponse`] or `Result<T, E>` where `E: Into<HttpError>`.
 ///
 /// Returning `Err(...)` routes into the Blueprint/App error handler pipeline (just like Flask's `abort()`).
@@ -158,22 +165,34 @@ impl_handler_parts!(T1, T2, T3, T4, T5, T6);
 impl_handler_parts!(T1, T2, T3, T4, T5, T6, T7);
 impl_handler_parts!(T1, T2, T3, T4, T5, T6, T7, T8);
 
-/// Metadata + handler bundle produced by `#[route]`, `#[get]`, `#[post]`, etc.
-/// Passed directly to `app.route(my_handler)` or `blueprint.route(my_handler)`.
+/// A route: rule, methods, endpoint name and handler. The route macros make one per handler.
 pub struct RouteSpec {
     pub rule: String,
     pub methods: Vec<Method>,
     pub endpoint: String,
     pub handler: Arc<dyn ErasedHandler>,
+    /// Type of the handler function of a macro route, so self-registration skips routes
+    /// that were also added by hand with `.route(handler)`.
+    pub source: Option<std::any::TypeId>,
 }
 
-/// Trait implemented by proc-macro route structs so `app.route(index)` works ergonomically.
-pub trait IntoRouteSpec {
-    fn into_route_spec(self) -> RouteSpec;
+/// `TypeId` of a value's type; the route macros use it to tie a handler function to its route.
+#[doc(hidden)]
+pub fn type_id_of<T: 'static>(_: &T) -> std::any::TypeId {
+    std::any::TypeId::of::<T>()
 }
 
-impl IntoRouteSpec for RouteSpec {
-    fn into_route_spec(self) -> RouteSpec {
-        self
-    }
+/// Look up the macro route of handler function `F` (as passed to `.route(handler)`).
+pub(crate) fn macro_route_of<F: 'static>() -> Result<RouteSpec, String> {
+    let want = std::any::TypeId::of::<F>();
+    crate::auto::routes()
+        .find(|r| (r.id)() == want)
+        .map(|r| (r.make)())
+        .ok_or_else(|| {
+            format!(
+                "`.route({})` needs a function with a route attribute like #[get(\"/\")]; \
+                 for a closure use `.add_route(...)` or `.get(...)`",
+                std::any::type_name::<F>()
+            )
+        })
 }

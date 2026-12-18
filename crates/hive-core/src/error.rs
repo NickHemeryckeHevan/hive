@@ -85,7 +85,20 @@ impl fmt::Display for HttpError {
     }
 }
 
-impl std::error::Error for HttpError {}
+/// Any error can be used with `?` in a handler, like an uncaught exception in Flask:
+/// it becomes a 500. The details go to the log, not to the client.
+///
+/// (This is why `HttpError` itself does not implement `std::error::Error`, the same trick
+/// `anyhow::Error` uses.)
+impl<E> From<E> for HttpError
+where
+    E: std::error::Error + Send + Sync + 'static,
+{
+    fn from(err: E) -> Self {
+        tracing::error!(error = %err, "unhandled error in request");
+        HttpError::internal("Internal Server Error")
+    }
+}
 
 impl IntoResponse for HttpError {
     fn into_response(self) -> Response {

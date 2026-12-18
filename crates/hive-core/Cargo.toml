@@ -13,6 +13,7 @@ futures-util.workspace = true
 http.workspace = true
 http-body.workspace = true
 http-body-util.workspace = true
+inventory.workspace = true
 hyper.workspace = true
 hyper-util.workspace = true
 matchit.workspace = true

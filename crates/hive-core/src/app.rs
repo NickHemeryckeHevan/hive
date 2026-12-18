@@ -1,7 +1,8 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::sync::Arc;
 
+use futures_util::FutureExt;
 use http::{Method, StatusCode};
 use hyper::service::service_fn;
 use hyper_util::rt::{TokioExecutor, TokioIo};
@@ -12,7 +13,7 @@ use tracing::{error, info};
 use crate::blueprint::{Blueprint, default_endpoint_name};
 use crate::context::{Config, Cookies, G, TypeMap};
 use crate::error::{HiveError, HttpError};
-use crate::handler::{Handler, IntoRouteSpec, RouteSpec, into_erased};
+use crate::handler::{Handler, RouteSpec, into_erased, macro_route_of};
 use crate::hooks::{
     AfterHook, BeforeHook, ErrorHandlerFn, TeardownHook, make_after_hook, make_before_hook,
     make_error_handler, make_teardown_hook,
@@ -57,6 +58,8 @@ pub struct App {
     after_hooks: Vec<AfterHook>,
     teardown_hooks: Vec<TeardownHook>,
     error_handlers: HashMap<u16, ErrorHandlerFn>,
+    auto: bool,
+    errors: Vec<String>,
 }
 
 impl Default for App {
@@ -76,7 +79,17 @@ impl App {
             after_hooks: Vec::new(),
             teardown_hooks: Vec::new(),
             error_handlers: HashMap::new(),
+            auto: true,
+            errors: Vec::new(),
         }
+    }
+
+    /// Turn off self-registration: only routes and hooks added with `.route(...)`,
+    /// `.before_request(...)`, … are used. (By default every `#[get]`, `#[before_request]`, …
+    /// in the program is added by [`App::build`].)
+    pub fn manual_routes(mut self) -> Self {
+        self.auto = false;
+        self
     }
 
     pub fn config(mut self, config: Config) -> Self {
@@ -103,9 +116,19 @@ impl App {
         component.register(self)
     }
 
-    /// Register a proc-macro annotated route handler (e.g., `#[get("/")]`).
-    pub fn route(mut self, spec: impl IntoRouteSpec) -> Self {
-        self.routes.push(spec.into_route_spec());
+    /// Add a handler written with a route attribute (`#[get("/")] async fn index()`).
+    /// Only needed with [`App::manual_routes`]; otherwise routes register themselves.
+    pub fn route<F: 'static>(mut self, _handler: F) -> Self {
+        match macro_route_of::<F>() {
+            Ok(spec) => self.routes.push(spec),
+            Err(e) => self.errors.push(e),
+        }
+        self
+    }
+
+    /// Add a ready-made [`RouteSpec`].
+    pub fn route_spec(mut self, spec: RouteSpec) -> Self {
+        self.routes.push(spec);
         self
     }
 
@@ -126,6 +149,7 @@ impl App {
             methods,
             endpoint: endpoint.into(),
             handler: into_erased(handler),
+            source: None,
         });
         self
     }
@@ -228,7 +252,15 @@ impl App {
     }
 
     /// Compile all routes and blueprints into an immutable [`CompiledApp`].
-    pub fn build(self) -> Result<CompiledApp, HiveError> {
+    pub fn build(mut self) -> Result<CompiledApp, HiveError> {
+        collect_errors(&self.blueprints, &mut self.errors);
+        if !self.errors.is_empty() {
+            return Err(HiveError::Route(self.errors.join("; ")));
+        }
+        if self.auto {
+            self.add_auto_registered()?;
+        }
+
         let mut compiled_routes = Vec::new();
         let mut blueprint_hooks = HashMap::new();
 
@@ -261,6 +293,53 @@ impl App {
                 blueprint_hooks,
             }),
         })
+    }
+
+    /// Add the routes and hooks written with the attribute macros, skipping routes that were
+    /// already added by hand. Blueprint routes go to the registered blueprint of that name.
+    fn add_auto_registered(&mut self) -> Result<(), HiveError> {
+        let mut taken: HashSet<std::any::TypeId> =
+            self.routes.iter().filter_map(|r| r.source).collect();
+        collect_sources(&self.blueprints, &mut taken);
+
+        for auto in crate::auto::routes() {
+            let spec = (auto.make)();
+            if spec.source.is_some_and(|s| taken.contains(&s)) {
+                continue;
+            }
+            match auto.blueprint {
+                None => self.routes.push(spec),
+                Some(name) => find_blueprint_mut(&mut self.blueprints, "", name)
+                    .ok_or_else(|| missing_blueprint(name, &spec.endpoint))?
+                    .routes
+                    .push(spec),
+            }
+        }
+
+        for hook in crate::auto::hooks() {
+            use crate::auto::AutoHookKind;
+            match hook.blueprint {
+                None => match &hook.kind {
+                    AutoHookKind::Before(make) => self.before_hooks.push(make()),
+                    AutoHookKind::After(make) => self.after_hooks.push(make()),
+                    AutoHookKind::Error(code, make) => {
+                        self.error_handlers.insert(*code, make());
+                    }
+                },
+                Some(name) => {
+                    let bp = find_blueprint_mut(&mut self.blueprints, "", name)
+                        .ok_or_else(|| missing_blueprint(name, "a hook"))?;
+                    match &hook.kind {
+                        AutoHookKind::Before(make) => bp.before_hooks.push(make()),
+                        AutoHookKind::After(make) => bp.after_hooks.push(make()),
+                        AutoHookKind::Error(code, make) => {
+                            bp.error_handlers.insert(*code, make());
+                        }
+                    }
+                }
+            }
+        }
+        Ok(())
     }
 
     /// Compile and run the Hyper HTTP server on `addr` with graceful shutdown.
@@ -314,6 +393,49 @@ fn flatten_blueprint(
     Ok(())
 }
 
+fn collect_errors(bps: &[Blueprint], out: &mut Vec<String>) {
+    for bp in bps {
+        out.extend(bp.errors.iter().cloned());
+        collect_errors(&bp.children, out);
+    }
+}
+
+fn collect_sources(bps: &[Blueprint], out: &mut HashSet<std::any::TypeId>) {
+    for bp in bps {
+        out.extend(bp.routes.iter().filter_map(|r| r.source));
+        collect_sources(&bp.children, out);
+    }
+}
+
+/// Find a registered blueprint by its full dotted name (`"api"`, `"admin.users"`).
+fn find_blueprint_mut<'a>(
+    bps: &'a mut [Blueprint],
+    parent: &str,
+    want: &str,
+) -> Option<&'a mut Blueprint> {
+    for bp in bps.iter_mut() {
+        let full = if parent.is_empty() {
+            bp.name.clone()
+        } else {
+            format!("{parent}.{}", bp.name)
+        };
+        if full == want {
+            return Some(bp);
+        }
+        if want.starts_with(&format!("{full}.")) {
+            return find_blueprint_mut(&mut bp.children, &full, want);
+        }
+    }
+    None
+}
+
+fn missing_blueprint(name: &str, what: &str) -> HiveError {
+    HiveError::Route(format!(
+        "`{what}` belongs to blueprint `{name}`, but no blueprint with that name is registered \
+         (add `.register_blueprint(Blueprint::new(\"{name}\"))`)"
+    ))
+}
+
 /// Compiled, immutable, cheaply cloneable Hive application ready to serve requests or be tested.
 #[derive(Clone)]
 pub struct CompiledApp {
@@ -358,10 +480,7 @@ impl CompiledApp {
             "{:<ep_w$}  {:<meth_w$}  Rule\n",
             "Endpoint", "Methods"
         ));
-        out.push_str(&format!(
-            "{:-<ep_w$}  {:-<meth_w$}  {:-<20}\n",
-            "", "", ""
-        ));
+        out.push_str(&format!("{:-<ep_w$}  {:-<meth_w$}  {:-<20}\n", "", "", ""));
         for r in routes {
             out.push_str(&format!(
                 "{:<ep_w$}  {:<meth_w$}  {}\n",
@@ -432,131 +551,148 @@ impl CompiledApp {
         };
         let hook_ctx = req_parts.to_hook_context();
 
-        let mut last_error: Option<HttpError> = None;
+        // Everything below runs with this request as `hive::request()`.
+        crate::current::scope(hook_ctx.clone(), async move {
+            let mut last_error: Option<HttpError> = None;
 
-        let mut response: Response = if let Some(err) = route_error {
-            last_error = Some(err.clone());
-            self.dispatch_error(&bp_chain, hook_ctx.clone(), err).await
-        } else {
-            // 1. Run app-level then blueprint-chain before_request hooks.
-            let mut short_circuit: Option<Response> = None;
-            let mut before_err: Option<HttpError> = None;
+            let mut response: Response = if let Some(err) = route_error {
+                last_error = Some(err.clone());
+                self.dispatch_error(&bp_chain, hook_ctx.clone(), err).await
+            } else {
+                // 1. Run app-level then blueprint-chain before_request hooks.
+                let mut short_circuit: Option<Response> = None;
+                let mut before_err: Option<HttpError> = None;
 
-            for hook in &self.inner.before_hooks {
-                match hook(hook_ctx.clone()).await {
-                    Ok(Some(resp)) => {
-                        short_circuit = Some(resp);
-                        break;
-                    }
-                    Ok(None) => {}
-                    Err(e) => {
-                        before_err = Some(e);
-                        break;
+                for hook in &self.inner.before_hooks {
+                    match hook(hook_ctx.clone()).await {
+                        Ok(Some(resp)) => {
+                            short_circuit = Some(resp);
+                            break;
+                        }
+                        Ok(None) => {}
+                        Err(e) => {
+                            before_err = Some(e);
+                            break;
+                        }
                     }
                 }
-            }
 
-            if short_circuit.is_none() && before_err.is_none() {
-                'bp_before: for bp_name in &bp_chain {
-                    if let Some(bp_hooks) = self.inner.blueprint_hooks.get(bp_name) {
-                        for hook in &bp_hooks.before {
-                            match hook(hook_ctx.clone()).await {
-                                Ok(Some(resp)) => {
-                                    short_circuit = Some(resp);
-                                    break 'bp_before;
+                if short_circuit.is_none() && before_err.is_none() {
+                    'bp_before: for bp_name in &bp_chain {
+                        if let Some(bp_hooks) = self.inner.blueprint_hooks.get(bp_name) {
+                            for hook in &bp_hooks.before {
+                                match hook(hook_ctx.clone()).await {
+                                    Ok(Some(resp)) => {
+                                        short_circuit = Some(resp);
+                                        break 'bp_before;
+                                    }
+                                    Ok(None) => {}
+                                    Err(e) => {
+                                        before_err = Some(e);
+                                        break 'bp_before;
+                                    }
                                 }
-                                Ok(None) => {}
-                                Err(e) => {
-                                    before_err = Some(e);
-                                    break 'bp_before;
-                                }
+                            }
+                        }
+                    }
+                }
+
+                if let Some(err) = before_err {
+                    last_error = Some(err.clone());
+                    self.dispatch_error(&bp_chain, hook_ctx.clone(), err).await
+                } else if let Some(resp) = short_circuit {
+                    resp
+                } else if let Some(handler) = matched_handler {
+                    let request = Request::new(req_parts, body);
+                    // A panicking handler answers 500 instead of dropping the connection.
+                    let outcome = std::panic::AssertUnwindSafe(handler.call(request))
+                        .catch_unwind()
+                        .await
+                        .unwrap_or_else(|panic| {
+                            let msg = panic
+                                .downcast_ref::<&str>()
+                                .map(|s| s.to_string())
+                                .or_else(|| panic.downcast_ref::<String>().cloned())
+                                .unwrap_or_default();
+                            error!(panic = %msg, "route handler panicked");
+                            Err(HttpError::internal("Internal Server Error"))
+                        });
+                    match outcome {
+                        Ok(resp) => resp,
+                        Err(err) => {
+                            last_error = Some(err.clone());
+                            self.dispatch_error(&bp_chain, hook_ctx.clone(), err).await
+                        }
+                    }
+                } else {
+                    Response::empty(StatusCode::INTERNAL_SERVER_ERROR)
+                }
+            };
+
+            // 2. Run after_request hooks in reverse order (innermost blueprint -> outer -> app).
+            let mut after_error: Option<HttpError> = None;
+            'bp_after: for bp_name in bp_chain.iter().rev() {
+                if let Some(bp_hooks) = self.inner.blueprint_hooks.get(bp_name) {
+                    for hook in bp_hooks.after.iter().rev() {
+                        match hook(hook_ctx.clone(), response).await {
+                            Ok(r) => response = r,
+                            Err(e) => {
+                                after_error = Some(e);
+                                response = Response::empty(StatusCode::INTERNAL_SERVER_ERROR);
+                                break 'bp_after;
                             }
                         }
                     }
                 }
             }
 
-            if let Some(err) = before_err {
-                last_error = Some(err.clone());
-                self.dispatch_error(&bp_chain, hook_ctx.clone(), err).await
-            } else if let Some(resp) = short_circuit {
-                resp
-            } else if let Some(handler) = matched_handler {
-                let request = Request::new(req_parts, body);
-                match handler.call(request).await {
-                    Ok(resp) => resp,
-                    Err(err) => {
-                        last_error = Some(err.clone());
-                        self.dispatch_error(&bp_chain, hook_ctx.clone(), err).await
-                    }
-                }
-            } else {
-                Response::empty(StatusCode::INTERNAL_SERVER_ERROR)
-            }
-        };
-
-        // 2. Run after_request hooks in reverse order (innermost blueprint -> outer -> app).
-        let mut after_error: Option<HttpError> = None;
-        'bp_after: for bp_name in bp_chain.iter().rev() {
-            if let Some(bp_hooks) = self.inner.blueprint_hooks.get(bp_name) {
-                for hook in bp_hooks.after.iter().rev() {
+            if after_error.is_none() {
+                for hook in self.inner.after_hooks.iter().rev() {
                     match hook(hook_ctx.clone(), response).await {
                         Ok(r) => response = r,
                         Err(e) => {
                             after_error = Some(e);
                             response = Response::empty(StatusCode::INTERNAL_SERVER_ERROR);
-                            break 'bp_after;
+                            break;
                         }
                     }
                 }
             }
-        }
 
-        if after_error.is_none() {
-            for hook in self.inner.after_hooks.iter().rev() {
-                match hook(hook_ctx.clone(), response).await {
-                    Ok(r) => response = r,
-                    Err(e) => {
-                        after_error = Some(e);
-                        response = Response::empty(StatusCode::INTERNAL_SERVER_ERROR);
-                        break;
+            if let Some(err) = after_error {
+                last_error = Some(err.clone());
+                response = self.dispatch_error(&bp_chain, hook_ctx.clone(), err).await;
+            }
+
+            // 3. Flush queued Set-Cookie headers from Cookies / Session onto the Response.
+            for cookie in cookies.outgoing_cookies() {
+                response.add_cookie(&cookie);
+            }
+
+            // 4. Strip body for HEAD requests while preserving headers & status.
+            if is_head {
+                let status = response.status();
+                let headers = response.headers().clone();
+                let mut empty = Response::empty(status);
+                *empty.headers_mut() = headers;
+                response = empty;
+            }
+
+            // 5. Run teardown_request hooks unconditionally (blueprint inner->outer, then app).
+            for bp_name in bp_chain.iter().rev() {
+                if let Some(bp_hooks) = self.inner.blueprint_hooks.get(bp_name) {
+                    for hook in bp_hooks.teardown.iter().rev() {
+                        hook(hook_ctx.clone(), last_error.clone()).await;
                     }
                 }
             }
-        }
-
-        if let Some(err) = after_error {
-            last_error = Some(err.clone());
-            response = self.dispatch_error(&bp_chain, hook_ctx.clone(), err).await;
-        }
-
-        // 3. Flush queued Set-Cookie headers from Cookies / Session onto the Response.
-        for cookie in cookies.outgoing_cookies() {
-            response.add_cookie(&cookie);
-        }
-
-        // 4. Strip body for HEAD requests while preserving headers & status.
-        if is_head {
-            let status = response.status();
-            let headers = response.headers().clone();
-            let mut empty = Response::empty(status);
-            *empty.headers_mut() = headers;
-            response = empty;
-        }
-
-        // 5. Run teardown_request hooks unconditionally (blueprint inner->outer, then app).
-        for bp_name in bp_chain.iter().rev() {
-            if let Some(bp_hooks) = self.inner.blueprint_hooks.get(bp_name) {
-                for hook in bp_hooks.teardown.iter().rev() {
-                    hook(hook_ctx.clone(), last_error.clone()).await;
-                }
+            for hook in self.inner.teardown_hooks.iter().rev() {
+                hook(hook_ctx.clone(), last_error.clone()).await;
             }
-        }
-        for hook in self.inner.teardown_hooks.iter().rev() {
-            hook(hook_ctx.clone(), last_error.clone()).await;
-        }
 
-        response
+            response
+        })
+        .await
     }
 
     async fn dispatch_error(

@@ -1,6 +1,8 @@
 pub mod app;
+pub mod auto;
 pub mod blueprint;
 pub mod context;
+pub mod current;
 pub mod error;
 pub mod extract;
 pub mod handler;
@@ -11,14 +13,29 @@ pub mod router;
 
 pub use app::{App, AppInner, CompiledApp, Component};
 pub use blueprint::Blueprint;
+pub use auto::{AutoHook, AutoHookKind, AutoRoute};
 pub use context::{Config, Cookies, G, State, TypeMap};
+pub use current::{g, request, try_request, url_for};
 pub use error::{HiveError, HttpError, abort};
-pub use extract::{BoxFuture, Form, FromRequest, FromRequestParts, Headers, Path, Query};
-pub use handler::{ErasedHandler, Handler, IntoHandlerResult, IntoRouteSpec, RouteSpec, into_erased};
+pub use extract::{
+    BoxFuture, Form, FromRequest, FromRequestParts, Headers, Path, PathParams, Query,
+};
+pub use handler::{
+    ErasedHandler, Handler, IntoHandlerResult, Reply, RouteSpec, into_erased, type_id_of,
+};
+pub use hooks::{
+    IntoAfterResult, IntoBeforeResult, after_hook_from_fn, before_hook_from_fn,
+    error_handler_from_fn,
+};
 pub use http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, Uri};
 pub use request::{HookContext, Request, RequestParts};
 pub use response::{Body, Html, IntoResponse, Json, Redirect, Response, jsonify, redirect};
 pub use router::{ConverterKind, EndpointRegistry, RouteInfo, RoutePattern, UrlFor};
+
+// Used by the macros' expansions; not part of the public API.
+#[doc(hidden)]
+pub use inventory;
+pub use serde_json::json;
 
 #[cfg(test)]
 mod tests {

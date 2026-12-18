@@ -4,7 +4,7 @@ use std::future::Future;
 use http::Method;
 
 use crate::error::HttpError;
-use crate::handler::{Handler, IntoRouteSpec, RouteSpec, into_erased};
+use crate::handler::{Handler, RouteSpec, into_erased, macro_route_of};
 use crate::hooks::{
     AfterHook, BeforeHook, ErrorHandlerFn, TeardownHook, make_after_hook, make_before_hook,
     make_error_handler, make_teardown_hook,
@@ -22,6 +22,7 @@ pub struct Blueprint {
     pub(crate) after_hooks: Vec<AfterHook>,
     pub(crate) teardown_hooks: Vec<TeardownHook>,
     pub(crate) error_handlers: HashMap<u16, ErrorHandlerFn>,
+    pub(crate) errors: Vec<String>,
 }
 
 impl Blueprint {
@@ -35,6 +36,7 @@ impl Blueprint {
             after_hooks: Vec::new(),
             teardown_hooks: Vec::new(),
             error_handlers: HashMap::new(),
+            errors: Vec::new(),
         }
     }
 
@@ -43,9 +45,19 @@ impl Blueprint {
         self
     }
 
-    /// Register a proc-macro annotated route handler (e.g., `#[get("/users")]`).
-    pub fn route(mut self, spec: impl IntoRouteSpec) -> Self {
-        self.routes.push(spec.into_route_spec());
+    /// Add a handler written with a route attribute (`#[get("/users")]`). Only needed with
+    /// `App::manual_routes()`; otherwise use `blueprint = name` in the attribute.
+    pub fn route<F: 'static>(mut self, _handler: F) -> Self {
+        match macro_route_of::<F>() {
+            Ok(spec) => self.routes.push(spec),
+            Err(e) => self.errors.push(e),
+        }
+        self
+    }
+
+    /// Add a ready-made [`RouteSpec`].
+    pub fn route_spec(mut self, spec: RouteSpec) -> Self {
+        self.routes.push(spec);
         self
     }
 
@@ -66,6 +78,7 @@ impl Blueprint {
             methods,
             endpoint: endpoint.into(),
             handler: into_erased(handler),
+            source: None,
         });
         self
     }

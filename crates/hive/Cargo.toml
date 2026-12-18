@@ -21,3 +21,8 @@ hive-session = { workspace = true, optional = true }
 hive-templates = { workspace = true, optional = true }
 hive-static = { workspace = true, optional = true }
 hive-testing = { workspace = true, optional = true }
+
+[dev-dependencies]
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true

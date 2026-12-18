@@ -343,6 +343,9 @@ dependencies = [
  "hive-static",
  "hive-templates",
  "hive-testing",
+ "serde",
+ "serde_json",
+ "tokio",
 ]
 
 [[package]]
@@ -364,6 +367,7 @@ dependencies = [
  "http-body-util",
  "hyper",
  "hyper-util",
+ "inventory",
  "matchit",
  "percent-encoding",
  "serde",
@@ -546,6 +550,15 @@ checksum = "79f7d9f3c5adb32b20c91a75e49ba642d67cf8a0c3df7432e685f2bfefa14b78"
 dependencies = [
  "equivalent",
  "hashbrown",
+]
+
+[[package]]
+name = "inventory"
+version = "0.3.25"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6928282826c822ad91bf1c9a1cb90a30ba1c26770749929b4656cd6be829cd7c"
+dependencies = [
+ "rustversion",
 ]
 
 [[package]]

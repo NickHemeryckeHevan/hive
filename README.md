@@ -9,7 +9,7 @@ Hive brings the core concept behind Flask to idiomatic Rust: a small, approachab
 ## Philosophy
 
 - **Minimal core, opt-in batteries**: Start with `hive-core` for routing, extractors, blueprints, hooks, and errors; opt into sessions, MiniJinja templates, static files, and testing only when needed.
-- **Flask ergonomics, Rust safety**: Flask-style route patterns (`<int:id>`, `<uuid:id>`, `<path:rest>`), `#[get]` / `#[post]` / `#[route]` proc-macros, `Blueprint` composition, `before_request` / `after_request` / `teardown_request` hooks, `url_for`, `abort()`, and `app.test_client()`—backed by compile-time typed extractors instead of mutable thread-locals.
+- **Flask ergonomics, Rust safety**: Flask-style route patterns (`<int:id>`, `<uuid:id>`, `<path:rest>`), `#[get]` / `#[post]` / `#[route]` proc-macros, `Blueprint` composition, `before_request` / `after_request` / `teardown_request` hooks, `url_for`, `abort()`, and `app.test_client()`. Handlers read the request through per-request globals (`request()`, `session()`, `g()`) or typed extractors, whichever reads better.
 - **Async-first on `tokio` + `hyper`**: Direct `hyper` 1.x HTTP/1.1 & HTTP/2 server with graceful shutdown and zero framework lock-in.
 - **Production-ready containers**: Ships with a multi-stage [`cargo-chef`](https://github.com/LukeMathWalker/cargo-chef) [`Dockerfile`](Dockerfile) for fast, cached Docker builds out of the box.
 
@@ -19,61 +19,97 @@ Hive brings the core concept behind Flask to idiomatic Rust: a small, approachab
 
 ```rust
 use hive::prelude::*;
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 
-#[derive(Serialize, Deserialize)]
-struct User {
-    id: i64,
-    name: String,
+#[derive(Deserialize)]
+struct LoginForm {
+    username: String,
 }
 
 #[get("/")]
-async fn index() -> &'static str {
-    "Hello from Hive!"
+async fn index() -> Reply {
+    render_template!("index.html", title = "Home")
 }
 
-#[get("/users/<int:id>")]
-async fn get_user(Path(id): Path<i64>, g: G) -> Result<Json<User>, HttpError> {
-    if id <= 0 {
-        return Err(abort(404, "User not found"));
+#[post("/login")]
+async fn login(form: Form<LoginForm>) -> Reply {
+    if form.username.trim().is_empty() {
+        abort!(400, "Username is required");
     }
-    g.set_str("viewed_user", id.to_string());
-    Ok(Json(User {
-        id,
-        name: format!("User #{id}"),
-    }))
+    session().set("user", &form.username)?;
+    flash!("success", "Welcome back, {}!", form.username);
+    redirect(url_for!("index"))
+}
+
+#[get("/users/<int:id>", blueprint = api)]
+async fn get_user(id: i64) -> Reply {
+    if id <= 0 {
+        abort!(404, "User not found");
+    }
+    json!({ "id": id, "profile_url": url_for!("api.get_user", id = id) })
 }
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let api = Blueprint::new("api")
-        .url_prefix("/api/v1")
-        .route(get_user);
-
-    let app = App::new()
-        .route(index)
-        .register_blueprint(api);
-
-    app.run("127.0.0.1:5000").await
+    App::new()
+        .with(SessionConfig::new("change-me"))
+        .with(Templates::from_dir("templates"))
+        .register_blueprint(Blueprint::new("api").url_prefix("/api/v1"))
+        .run("127.0.0.1:5000") // routes above register themselves
+        .await?;
+    Ok(())
 }
 ```
 
 ---
 
+## Writing handlers
+
+- **URL values are arguments.** In `#[get("/posts/<int:year>/<slug>")]`, write
+  `async fn post(year: i32, slug: String)`. A misspelled name is a compile error that lists
+  the names the rule has.
+- **`-> Reply`** lets a handler end with (or `return`) anything that makes a response: a string,
+  `json!({...})`, `Json(value)`, `Html(...)`, `redirect(...)`, `(body, 201)`. `?` works on
+  any error: like an uncaught exception in Flask it becomes a 500, and the details go to the log,
+  not to the client. A handler that panics also answers 500.
+- **`abort!(404)`**, **`abort!(400, "bad {thing}")`** stop the request.
+- **Request globals**: `request()` (method, uri, `header("x")`, `arg("q")`, `args::<T>()`, path
+  values, endpoint), `g()`, `session()`, `flash!`, `url_for!`, `render_template!`. They work in
+  handlers and hooks. They are per request and survive `.await`, but not `tokio::spawn`: clone what
+  you need first. `try_request()` returns `None` outside a request.
+- **Request bodies** stay typed arguments: `form: Form<T>`, `body: Json<T>`, `query: Query<T>`;
+  use the fields directly (`form.username`).
+- **Self-registration**: every `#[get]`/`#[post]`/`#[route]`/… and hook attribute in the program is
+  added by `App::build()`. `blueprint = api` puts it on the registered blueprint named `api`
+  (`blueprint = admin.users` for a nested one). `App::new().manual_routes()` turns this off; then
+  add routes with `.route(index)`.
+- **Hooks**: `#[before_request]` (`async fn f()`, return `Some(response)` to answer early),
+  `#[after_request]` (`async fn f(resp: Response) -> Response`, e.g. `resp.header("x", "1")`),
+  `#[errorhandler(404)]` (`async fn f(err: HttpError) -> Reply`; the page keeps the 404 unless it
+  sets another status). All take `blueprint = name`. They run after hooks added by components
+  (so `session()` is ready); the order between several hook attributes is not fixed, so don't
+  make one depend on another.
+- Typed extractors (`Path<T>`, `Session`, `UrlFor`, `G`, `State<T>`, …) and closure-based
+  `.add_route(...)` / `.before_request(|ctx| ...)` still work.
+
+---
+
 ## Flask → Hive Mapping
 
-| Flask Concept | Hive Equivalent |
+| Flask | Hive |
 | :--- | :--- |
 | `Flask(__name__)` | `App::new()` |
-| `@app.route("/users/<int:id>")` | `#[route("/users/<int:id>", methods = ["GET"])]` / `#[get("/users/<int:id>")]` |
-| `Blueprint("api", url_prefix="/api")` | `Blueprint::new("api").url_prefix("/api")` |
-| `request` proxy | Typed extractors: `Path<T>`, `Query<T>`, `Json<T>`, `Form<T>`, `Headers`, `Cookies`, `State<T>`, `Config` |
-| `g` (request context) | `G` extractor (`g.insert::<T>(v)` / `g.get::<T>()` + string map for templates) |
-| `abort(404)` & `@app.errorhandler(404)` | `Err(abort(404, "msg"))` & `.error_handler(404, handler)` |
-| `before_request` / `after_request` / `teardown_request` | `.before_request(...)`, `.after_request(...)`, `.teardown_request(...)` (app & blueprint scoped) |
-| `session` & `flash()` | `Session` extractor (`hive-session`: HMAC-SHA256 signed cookies, key rotation, flash messages) |
-| `render_template()` (Jinja2) | `Templates` (`hive-templates`: powered by `minijinja` with `url_for`, `session`, `g`, `config`, `get_flashed_messages`) |
-| `url_for("api.get_user", ...)` | `UrlFor` extractor / `app.url_for("api.get_user", &[("id", "42")])` |
+| `@app.route("/users/<int:id>")` + `def user(id)` | `#[get("/users/<int:id>")]` + `async fn user(id: i64) -> Reply` |
+| `@bp.route(...)` | `#[get("/...", blueprint = api)]` + `Blueprint::new("api").url_prefix("/api")` |
+| `request`, `request.args.get("q")` | `request()`, `request().arg("q")` |
+| `request.form` / `request.get_json()` | `form: Form<T>` / `body: Json<T>` arguments |
+| `g` | `g()` |
+| `session["user"] = name`, `flash(...)` | `session().set("user", name)?`, `flash!("success", "...")` |
+| `abort(404)` | `abort!(404)` |
+| `return {"ok": True}`, `return body, 201` | `json!({"ok": true})`, `(body, 201)` |
+| `redirect(url_for("index"))` | `redirect(url_for!("index"))` |
+| `render_template("x.html", title=t)` | `render_template!("x.html", title = t)` |
+| `@app.before_request` / `after_request` / `errorhandler(404)` | `#[before_request]` / `#[after_request]` / `#[errorhandler(404)]` |
 | `static_folder` / `send_from_directory` | `hive-static`: async streaming files, MIME detection, ETag/`304`, traversal defense |
 | `app.test_client()` | `TestClient::new(app)` (`hive-testing`: in-process, persistent cookie jar, JSON/form helpers) |
 | `flask routes` / `flask new` | `hive` CLI (`hive-cli`) |
@@ -86,7 +122,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 | :--- | :--- |
 | [`crates/hive`](crates/hive) | Facade crate re-exporting all enabled components via `hive::prelude::*` |
 | [`crates/hive-core`](crates/hive-core) | `App`, `Blueprint`, Flask-converter router, `url_for`, extractors, `IntoResponse`, hooks, `G`, `Config`, `HttpError`, Hyper 1.x server |
-| [`crates/hive-macros`](crates/hive-macros) | Proc-macros: `#[route]`, `#[get]`, `#[post]`, `#[put]`, `#[delete]`, `#[patch]`, `#[head]` |
+| [`crates/hive-macros`](crates/hive-macros) | Proc-macros: `#[route]`, `#[get]`, `#[post]`, `#[put]`, `#[delete]`, `#[patch]`, `#[head]`, `#[before_request]`, `#[after_request]`, `#[errorhandler]` |
 | [`crates/hive-session`](crates/hive-session) | HMAC-SHA256 signed & timestamped cookie sessions, key rotation, `SessionStore` trait, flash messages |
 | [`crates/hive-templates`](crates/hive-templates) | MiniJinja template engine with autoescaping and Flask-style context globals |
 | [`crates/hive-static`](crates/hive-static) | Async static file serving and `send_from_directory` with ETag & path-traversal protection |

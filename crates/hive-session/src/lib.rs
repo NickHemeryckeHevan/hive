@@ -360,6 +360,36 @@ impl Session {
     }
 }
 
+/// The current request's session, like Flask's `session`.
+///
+/// # Panics
+/// Outside a request, or when the app has no `.with(SessionConfig::new(...))`.
+pub fn session() -> Session {
+    try_session().expect(
+        "hive::session() needs a request and the session component: add `.with(SessionConfig::new(...))` to App",
+    )
+}
+
+/// The current request's session, or `None` outside a request or without the session component.
+pub fn try_session() -> Option<Session> {
+    hive_core::try_request()?
+        .extensions
+        .get::<Session>()
+        .map(|s| (*s).clone())
+}
+
+/// `flash!("success", "Welcome back, {}!", name)` or `flash!("Saved")` (category `"message"`),
+/// like Flask's `flash()`.
+#[macro_export]
+macro_rules! flash {
+    ($msg:literal) => {
+        $crate::session().flash("message", ::std::format!($msg))
+    };
+    ($category:expr, $($msg:tt)+) => {
+        $crate::session().flash($category, ::std::format!($($msg)+))
+    };
+}
+
 impl FromRequestParts for Session {
     fn from_request_parts(parts: &mut RequestParts) -> BoxFuture<'_, Result<Self, HttpError>> {
         let existing = parts.extensions.get::<Session>().map(|s| (*s).clone());
