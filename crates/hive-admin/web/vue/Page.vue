@@ -122,6 +122,7 @@ const title = computed(() => titleOf(props.state))
     <!-- Texts and tables that a plugin made on the server. -->
     <template v-for="(block, i) in view.screen.blocks" v-else-if="view.kind === 'screen'" :key="i">
       <p v-if="block.kind === 'text'">{{ block.text }}</p>
+      <iframe v-else-if="block.kind === 'page'" class="tool" :src="block.url" :title="block.label" />
       <p v-else-if="!block.rows.length" class="empty">{{ block.empty }}</p>
       <DataTable v-else :columns="block.columns" :rows="block.rows" />
     </template>

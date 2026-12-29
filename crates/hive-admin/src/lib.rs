@@ -407,18 +407,27 @@ impl Component for Admin {
             Ok(blueprint) => blueprint,
             Err(message) => return app.fail(message),
         };
-        let policy = self.front.content_security_policy();
-        let blueprint = blueprint.after_request(move |_ctx, resp| async move {
-            let cached = resp.headers().contains_key(header::CACHE_CONTROL);
-            let resp = resp
-                .header(header::CONTENT_SECURITY_POLICY, policy)
-                .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff")
-                .header(header::X_FRAME_OPTIONS, "DENY")
-                .header(header::REFERRER_POLICY, "same-origin");
-            Ok(match cached {
-                true => resp,
-                false => resp.header(header::CACHE_CONTROL, "no-store"),
-            })
+        let policies = [false, true].map(|tool| self.front.content_security_policy(tool));
+        let tools = format!("{}{}", panel.url, front::TOOL);
+        let blueprint = blueprint.after_request(move |ctx, resp| {
+            // Pages of plugins are shown inside those of the panel; nothing else may be.
+            let tool = ctx.path().starts_with(&tools);
+            let (policy, frames) = match tool {
+                true => (policies[1], "SAMEORIGIN"),
+                false => (policies[0], "DENY"),
+            };
+            async move {
+                let cached = resp.headers().contains_key(header::CACHE_CONTROL);
+                let resp = resp
+                    .header(header::CONTENT_SECURITY_POLICY, policy)
+                    .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff")
+                    .header(header::X_FRAME_OPTIONS, frames)
+                    .header(header::REFERRER_POLICY, "same-origin");
+                Ok(match cached {
+                    true => resp,
+                    false => resp.header(header::CACHE_CONTROL, "no-store"),
+                })
+            }
         });
         let app = app
             .state(hooks::Shared(Arc::clone(&panel)))

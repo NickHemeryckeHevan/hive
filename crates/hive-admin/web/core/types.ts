@@ -150,5 +150,6 @@ export interface Person {
 export type Block =
   | { kind: 'text'; text: string }
   | { kind: 'table'; columns: string[]; rows: string[][]; empty: string }
+  | { kind: 'page'; url: string; label: string }
 
 export interface Screen { key: string; label: string; blocks: Block[] }

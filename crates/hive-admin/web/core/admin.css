@@ -285,3 +285,6 @@ body.hive-admin, body:has(.hive-admin) { margin: 0; }
 @media (prefers-reduced-motion: reduce) {
   .hive-admin *, .hive-admin ::before, .hive-admin ::after { animation: none !important; transition: none !important; }
 }
+
+/* A page of a plugin. It makes itself as high as what is in it. */
+.hive-admin .tool { display: block; width: 100%; height: 70vh; border: 0; }

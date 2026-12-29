@@ -132,6 +132,7 @@
     <!-- Texts and tables that a plugin made on the server. -->
     {#each view.screen.blocks as block}
       {#if block.kind === 'text'}<p>{block.text}</p>
+      {:else if block.kind === 'page'}<iframe class="tool" src={block.url} title={block.label}></iframe>
       {:else if !block.rows.length}<p class="empty">{block.empty}</p>
       {:else}<DataTable columns={block.columns} rows={block.rows} />{/if}
     {/each}

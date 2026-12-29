@@ -198,6 +198,17 @@ async function use(browser, name, viewport, file) {
   await menu('Deliveries')
   await page.getByText('Nothing sent yet.').waitFor()
 
+  // A page that a plugin made itself, inside its screen.
+  await menu('Plugins')
+  await page.getByRole('switch', { name: 'Door sign' }).click()
+  await notice('Door sign is on.')
+  await menu('Door sign')
+  const sign = page.frameLocator('iframe.tool')
+  await sign.getByText('The sign says closed.').waitFor()
+  await sign.getByRole('button', { name: 'Turn it' }).click()
+  await sign.getByText('The sign says open.').waitFor()
+  await shot('page')
+
   // A plugin that someone uploads: nothing happens before they say yes.
   const upload = async (buffer) => {
     await menu('Plugins')
@@ -260,7 +271,7 @@ async function use(browser, name, viewport, file) {
   // The new cell, the account, and a cell of the app itself.
   await page.locator('.home-link').click()
   await page.locator('.cell a', { hasText: 'Deliveries' }).waitFor()
-  assert.equal(await page.locator('.cell').count(), 11)
+  assert.equal(await page.locator('.cell').count(), 12)
   await page.locator('.cell a', { hasText: 'Your account' }).click()
   await page.getByText('You are logged in as').waitFor()
   await page.locator('.home-link').click()

@@ -3,7 +3,9 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use hive_core::{Blueprint, Html, HttpError, IntoResponse, Method, PathParams, Reply, header};
+use hive_core::{
+    Blueprint, Html, HttpError, IntoResponse, Method, PathParams, Reply, Request, header,
+};
 use hive_static::send_from_directory;
 
 use crate::panel::Panel;
@@ -33,6 +35,7 @@ impl Front {
         blueprint: Blueprint,
         panel: &Arc<Panel>,
     ) -> Result<Blueprint, String> {
+        let blueprint = add_tools(blueprint, panel);
         match self {
             Self::Static => pages::add_routes(blueprint, panel),
             Self::App { html } => {
@@ -43,19 +46,51 @@ impl Front {
     }
 
     /// Only our own files: no inline scripts or styles, in no front.
-    pub(crate) fn content_security_policy(&self) -> &'static str {
+    pub(crate) fn content_security_policy(&self, tool: bool) -> &'static str {
         match self {
+            _ if tool => {
+                "default-src 'none'; script-src 'self'; style-src 'self'; \
+                 img-src 'self' data:; font-src 'self'; connect-src 'self'; form-action 'self'; \
+                 base-uri 'none'; frame-ancestors 'self'"
+            }
             Self::Static => {
                 "default-src 'none'; script-src 'self'; style-src 'self'; \
-                 img-src 'self' data:; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
+                 img-src 'self' data:; frame-src 'self'; form-action 'self'; base-uri 'none'; \
+                 frame-ancestors 'none'"
             }
             Self::App { .. } => {
                 "default-src 'none'; script-src 'self'; style-src 'self'; \
-                 img-src 'self' data:; font-src 'self'; connect-src 'self'; form-action 'self'; \
-                 base-uri 'none'; frame-ancestors 'none'"
+                 img-src 'self' data:; font-src 'self'; connect-src 'self'; frame-src 'self'; \
+                 form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
             }
         }
     }
+}
+
+/// Below the address of the panel: the pages that plugins made themselves.
+pub(crate) const TOOL: &str = "/_tool/";
+
+/// The same in every front.
+fn add_tools(blueprint: Blueprint, panel: &Arc<Panel>) -> Blueprint {
+    let panel = Arc::clone(panel);
+    blueprint
+        .add_route(
+            "/_tool/panel.css",
+            vec![Method::GET],
+            "tool_css",
+            || async { pages::css() },
+        )
+        .add_route(
+            "/_tool/<key>/<path:rest>",
+            vec![Method::GET, Method::POST],
+            "tool",
+            move |params: PathParams, req: Request| {
+                api::inside(Arc::clone(&panel), |panel, _who| async move {
+                    let (key, path): (String, String) = (params.get("key")?, params.get("rest")?);
+                    panel.tool(&key, &path, req).await
+                })
+            },
+        )
 }
 
 /// Files a built page can ask for. Anything else beside it stays private.

@@ -95,6 +95,10 @@ pub trait Plugin: Send + Sync + 'static {
     /// page.
     fn head(&self, _settings: &Settings, _head: &mut Head) {}
 
+    /// Tags for the `<head>` of the page at this path only, such as its description. Asked for
+    /// every page that is sent, so look at what you know already.
+    fn page_head(&self, _settings: &Settings, _path: &str, _head: &mut Head) {}
+
     /// Data for something your frontend draws. It gets it from `/_p/browser.json`, with the kind
     /// of consent it needs. Asked again when the settings change.
     fn widget(&self, _settings: &Settings) -> Option<Widget> {
@@ -145,6 +149,20 @@ pub trait Plugin: Send + Sync + 'static {
     /// What its own screen shows; only asked for with [`PluginInfo::screen`].
     fn screen(&self, _ctx: &Ctx) -> impl Future<Output = Result<Screen, HttpError>> + Send {
         async { Ok(Screen::new()) }
+    }
+
+    /// Answer the pages of [`Screen::page`] and what they ask for, with `GET` or `POST`. Only people
+    /// who are logged in to the panel get here.
+    ///
+    /// Addresses in a page are relative: `save` comes back here with the path `save`. Scripts and
+    /// styles must be files of their own, and `../panel.css` gives a page the look of the panel.
+    fn on_panel(
+        &self,
+        _ctx: &Ctx,
+        _path: &str,
+        _req: Request,
+    ) -> impl Future<Output = Reply> + Send {
+        async { Err(HttpError::not_found("Not Found")) }
     }
 
     // --- privacy ---
@@ -644,6 +662,11 @@ impl Head {
         self.tag("meta", &[("name", name), ("content", content)])
     }
 
+    /// `<meta property="…" content="…">`, as in `og:image`.
+    pub fn property(&mut self, name: &str, content: &str) -> &mut Self {
+        self.tag("meta", &[("property", name), ("content", content)])
+    }
+
     /// `<link rel="…" href="…">`
     pub fn link(&mut self, rel: &str, href: &str) -> &mut Self {
         self.tag("link", &[("rel", rel), ("href", href)])
@@ -720,7 +743,7 @@ pub(crate) fn escape(raw: &str) -> String {
         .replace('"', "&quot;")
 }
 
-/// A simple screen that every front can draw: texts and tables.
+/// A screen that every front can draw: texts, tables and pages of the plugin itself.
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct Screen {
     pub(crate) blocks: Vec<Block>,
@@ -737,6 +760,12 @@ pub(crate) enum Block {
         rows: Vec<Vec<String>>,
         /// Shown instead of a table without rows.
         empty: String,
+    },
+    /// Not for plugins that people upload: those have no pages.
+    #[serde(skip_deserializing)]
+    Page {
+        url: String,
+        label: String,
     },
 }
 
@@ -761,6 +790,16 @@ impl Screen {
             columns: columns.into_iter().map(Into::into).collect(),
             rows,
             empty: empty.into(),
+        });
+        self
+    }
+
+    /// A page of the plugin itself, for what a text or a table can't do. [`Plugin::on_panel`]
+    /// answers it. `label` says what it is to people who can't see it.
+    pub fn page(mut self, path: impl Into<String>, label: impl Into<String>) -> Self {
+        self.blocks.push(Block::Page {
+            url: path.into(),
+            label: label.into(),
         });
         self
     }

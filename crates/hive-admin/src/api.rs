@@ -98,7 +98,7 @@ fn done(notice: String) -> Response {
 }
 
 /// Let someone in or not, then answer. Every address but `me` and `login` starts with this.
-async fn inside<F, Fut>(panel: Arc<Panel>, answer: F) -> Reply
+pub(crate) async fn inside<F, Fut>(panel: Arc<Panel>, answer: F) -> Reply
 where
     F: FnOnce(Arc<Panel>, Person) -> Fut,
     Fut: Future<Output = Reply>,

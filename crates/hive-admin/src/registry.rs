@@ -27,6 +27,7 @@ pub(crate) trait AnyPlugin: Send + Sync {
     fn missing(&self) -> Option<String>;
     fn check(&self, settings: &Settings) -> Result<(), Wrong>;
     fn head(&self, settings: &Settings, head: &mut Head);
+    fn page_head(&self, settings: &Settings, path: &str, head: &mut Head);
     fn widget(&self, settings: &Settings) -> Option<Widget>;
     fn health(&self, settings: &Settings) -> Health;
     fn try_out<'a>(&'a self, ctx: &'a Ctx) -> Work<'a, String>;
@@ -35,6 +36,7 @@ pub(crate) trait AnyPlugin: Send + Sync {
     fn run_job<'a>(&'a self, ctx: &'a Ctx, key: &'a str) -> Work<'a, String>;
     fn on_event<'a>(&'a self, ctx: &'a Ctx, name: &'a str, data: &'a Value) -> Work<'a, ()>;
     fn screen<'a>(&'a self, ctx: &'a Ctx) -> Work<'a, Screen>;
+    fn on_panel<'a>(&'a self, ctx: &'a Ctx, path: &'a str, req: Request) -> BoxFuture<'a, Reply>;
     fn find_person<'a>(&'a self, ctx: &'a Ctx, email: &'a str) -> Work<'a, Vec<Found>>;
     fn erase_person<'a>(&'a self, ctx: &'a Ctx, email: &'a str) -> Work<'a, usize>;
 }
@@ -48,6 +50,9 @@ impl<P: Plugin> AnyPlugin for P {
     }
     fn head(&self, settings: &Settings, head: &mut Head) {
         Plugin::head(self, settings, head);
+    }
+    fn page_head(&self, settings: &Settings, path: &str, head: &mut Head) {
+        Plugin::page_head(self, settings, path, head);
     }
     fn widget(&self, settings: &Settings) -> Option<Widget> {
         Plugin::widget(self, settings)
@@ -72,6 +77,9 @@ impl<P: Plugin> AnyPlugin for P {
     }
     fn screen<'a>(&'a self, ctx: &'a Ctx) -> Work<'a, Screen> {
         Box::pin(Plugin::screen(self, ctx))
+    }
+    fn on_panel<'a>(&'a self, ctx: &'a Ctx, path: &'a str, req: Request) -> BoxFuture<'a, Reply> {
+        Box::pin(Plugin::on_panel(self, ctx, path, req))
     }
     fn find_person<'a>(&'a self, ctx: &'a Ctx, email: &'a str) -> Work<'a, Vec<Found>> {
         Box::pin(Plugin::find_person(self, ctx, email))
@@ -209,6 +217,14 @@ pub(crate) struct Active {
     pub settings: Arc<Settings>,
     pub tags: Arc<Vec<Tag>>,
     pub widget: Option<Widget>,
+}
+
+impl Active {
+    /// The tags for one page.
+    pub fn page_tags(&self, path: &str) -> Vec<Tag> {
+        let fill = |head: &mut Head| self.plugin.page_head(&self.settings, path, head);
+        self.entry.tags(fill)
+    }
 }
 
 pub(crate) struct Registry {
@@ -508,11 +524,12 @@ impl Entry {
         }
     }
 
-    fn activate(self: &Arc<Self>, settings: Settings) -> Active {
+    /// The tags that `fill` puts in, without those that load from a host nobody declared.
+    fn tags(&self, fill: impl FnOnce(&mut Head)) -> Vec<Tag> {
         let key = &self.info.key;
         let tags = quietly(key, || {
             let mut head = Head::default();
-            self.plugin.head(&settings, &mut head);
+            fill(&mut head);
             head.tags
         });
         let mut tags = tags.unwrap_or_default();
@@ -527,11 +544,16 @@ impl Entry {
             }
             fine
         });
+        tags
+    }
+
+    fn activate(self: &Arc<Self>, settings: Settings) -> Active {
+        let key = &self.info.key;
         Active {
             entry: Arc::clone(self),
             key: key.clone(),
             plugin: Arc::clone(&self.plugin),
-            tags: Arc::new(tags),
+            tags: Arc::new(self.tags(|head| self.plugin.head(&settings, head))),
             widget: quietly(key, || self.plugin.widget(&settings)).flatten(),
             settings: Arc::new(settings),
         }

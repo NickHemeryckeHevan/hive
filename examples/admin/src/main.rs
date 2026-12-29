@@ -5,10 +5,10 @@
 //! `cargo run -p hive-admin-demo -- react`.
 
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use hive::hive_admin::plugins::{Maintenance, Redirects, Webhook};
-use hive::hive_admin::{Cell, Head, Plugin, PluginInfo, Setting, Settings, Uploads};
+use hive::hive_admin::{Cell, Ctx, Head, Plugin, PluginInfo, Screen, Setting, Settings, Uploads};
 use hive::prelude::*;
 use serde::{Deserialize, Serialize};
 
@@ -135,6 +135,48 @@ async fn order(form: Form<NewOrder>) -> Reply {
     redirect("/")
 }
 
+/// The sign on the door. It has a page of its own in the panel, for what a text or a table can't do.
+#[derive(Default)]
+struct Sign(Mutex<bool>);
+
+const SIGN: &str = r#"<!doctype html><html lang="en"><head><title>Door sign</title>
+<link rel="stylesheet" href="../panel.css"><script type="module" src="sign.js"></script></head>
+<body class="hive-admin"><p>The sign says <b id="says"></b>.</p><button id="turn">Turn it</button></body></html>"#;
+
+const SIGN_JS: &str = "
+const show = async (how) => { says.textContent = (await (await fetch('sign', how)).json()).open ? 'open' : 'closed' }
+turn.addEventListener('click', () => show({ method: 'POST' }))
+await show()";
+
+impl Plugin for Sign {
+    fn info(&self) -> PluginInfo {
+        PluginInfo::new("sign", "Door sign")
+            .about("Open or closed.")
+            .group("Shop")
+            .icon("clock")
+            .screen("Door sign")
+    }
+
+    async fn screen(&self, _ctx: &Ctx) -> Result<Screen, HttpError> {
+        Ok(Screen::new().page("page", "The door sign"))
+    }
+
+    async fn on_panel(&self, _ctx: &Ctx, path: &str, req: Request) -> Reply {
+        match path {
+            "page" => Ok(Html(SIGN).into_response()),
+            "sign.js" => Ok(SIGN_JS
+                .into_response()
+                .header("content-type", "text/javascript")),
+            "sign" => {
+                let mut open = self.0.lock().unwrap();
+                *open ^= req.method() == Method::POST;
+                Ok(json!({ "open": *open }).into_response())
+            }
+            _ => Err(HttpError::not_found("Not Found")),
+        }
+    }
+}
+
 /// For the screen "Stock report" of the fronts.
 #[get("/report")]
 async fn report() -> Html<&'static str> {
@@ -225,6 +267,7 @@ fn panel(front: Front, orders: Orders, uploads: Uploads) -> Admin {
         .plugin(Maintenance::new())
         .plugin(Verification)
         .plugin(Webhook::new())
+        .plugin(Sign::default())
         // `examples/uploaded-plugin` is one to try.
         .uploads(uploads)
         .event("order.created", "Someone placed an order")

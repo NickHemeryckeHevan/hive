@@ -392,6 +392,10 @@ fn asset(text: &'static str, kind: &'static str) -> Response {
         .header(header::CACHE_CONTROL, "public, max-age=300")
 }
 
+pub(crate) fn css() -> Response {
+    asset(CSS, "text/css; charset=utf-8")
+}
+
 pub(crate) fn add_routes(blueprint: Blueprint, panel: &Arc<Panel>) -> Result<Blueprint, String> {
     let pages = Arc::new(Pages::new(Arc::clone(panel))?);
     /// A page that only people of the panel can open.
@@ -413,9 +417,7 @@ pub(crate) fn add_routes(blueprint: Blueprint, panel: &Arc<Panel>) -> Result<Blu
     let (login, error) = (Arc::clone(&pages), Arc::clone(&pages));
     let get_post = vec![Method::GET, Method::POST];
     let bp = blueprint
-        .add_route("/admin.css", vec![Method::GET], "css", || async {
-            asset(CSS, "text/css; charset=utf-8")
-        })
+        .add_route("/admin.css", vec![Method::GET], "css", || async { css() })
         .add_route("/admin.js", vec![Method::GET], "js", || async {
             asset(JS, "text/javascript; charset=utf-8")
         })

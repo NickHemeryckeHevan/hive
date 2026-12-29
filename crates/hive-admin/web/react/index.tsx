@@ -435,6 +435,7 @@ const Table = ({ columns, rows }: { columns: string[]; rows: string[][] }) => (
 /** Texts and tables that a plugin made on the server. */
 const Blocks = ({ screen }: { screen: Screen }) => screen.blocks.map((block, i) =>
   block.kind === 'text' ? <p key={i}>{block.text}</p>
+    : block.kind === 'page' ? <iframe key={i} className="tool" src={block.url} title={block.label} />
     : !block.rows.length ? <p key={i} className="empty">{block.empty}</p>
       : <Table key={i} columns={block.columns} rows={block.rows} />)
 

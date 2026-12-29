@@ -199,8 +199,17 @@ pub(crate) fn register(mut app: App, panel: Arc<Panel>) -> App {
                 if !is_page(&ctx, &resp) {
                     return Ok(resp);
                 }
+                // An error page has no address of its own.
+                let own: Vec<Tag> = match resp.status().is_success() {
+                    true => active
+                        .iter()
+                        .flat_map(|p| p.page_tags(ctx.path()))
+                        .collect(),
+                    false => Vec::new(),
+                };
                 let tags = active.iter().flat_map(|plugin| plugin.tags.iter());
                 let html: String = tags
+                    .chain(&own)
                     .filter(|tag| tag.consent == Consent::Necessary)
                     .map(Tag::to_html)
                     .collect();

@@ -3,6 +3,8 @@ import {
   Component, ElementRef, afterNextRender, computed, inject, input, signal, viewChild, DestroyRef,
 } from '@angular/core'
 import type { OnInit } from '@angular/core'
+import { DomSanitizer } from '@angular/platform-browser'
+import type { SafeResourceUrl } from '@angular/platform-browser'
 import { Admin, cellClass, menuOf, shortCount, titleOf } from '../core'
 import type { State } from '../core'
 import { Field } from './field'
@@ -148,6 +150,7 @@ import { FindPerson, PluginPage, Plugins } from './plugins'
                 <!-- Texts and tables that a plugin made on the server. -->
                 @for (block of view.screen.blocks; track $index) {
                   @if (block.kind === 'text') { <p>{{ block.text }}</p> }
+                  @else if (block.kind === 'page') { <iframe class="tool" [src]="trusted(block.url)" [title]="block.label"></iframe> }
                   @else if (!block.rows.length) { <p class="empty">{{ block.empty }}</p> }
                   @else { <div hiveTable [columns]="block.columns" [rows]="block.rows"></div> }
                 }
@@ -185,9 +188,19 @@ export class HiveAdmin implements OnInit {
   readonly shortCount = shortCount
   private readonly root = viewChild.required<ElementRef<HTMLElement>>('root')
   private readonly destroyed = inject(DestroyRef)
+  private readonly sanitizer = inject(DomSanitizer)
+  private readonly pages = new Map<string, SafeResourceUrl>()
 
   constructor() {
     afterNextRender(() => { this.destroyed.onDestroy(this.admin.attach(this.root().nativeElement)) })
+  }
+
+  /** Only pages of plugins, and each time the same object, or the page would start again. */
+  trusted(url: string): SafeResourceUrl {
+    const own = url.startsWith(`${this.admin.url}/_tool/`) ? url : 'about:blank'
+    let safe = this.pages.get(own)
+    if (!safe) this.pages.set(own, safe = this.sanitizer.bypassSecurityTrustResourceUrl(own))
+    return safe
   }
 
   ngOnInit() {

@@ -6,7 +6,9 @@ use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
 
-use hive_core::{HttpError, Method, OrAbort, PathParams, abort, is_cross_origin, json, request};
+use hive_core::{
+    HttpError, Method, OrAbort, PathParams, Reply, Request, abort, is_cross_origin, json, request,
+};
 use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
 use serde::Serialize;
 use serde_json::Value;
@@ -14,9 +16,10 @@ use serde_json::Value;
 use crate::Model;
 use crate::auth::{Auth, Person};
 use crate::cells::{Cell, CellKind, CellView, MOST_CELLS, in_groups, rings_for, rows_for};
+use crate::front::TOOL;
 use crate::hooks::admin;
 use crate::model::{Field, Item, Kind, text_of};
-use crate::plugin::{Event, Need, Screen, SettingKind};
+use crate::plugin::{Block, Event, Need, Screen, SettingKind};
 use crate::registry::{Active, Change, Entry, NOT_YET, Refused, Registry, Task, reason};
 use crate::store::{ListQuery, empty_id};
 use crate::time;
@@ -1106,11 +1109,25 @@ impl Panel {
     pub async fn screen(&self, key: &str) -> Result<ScreenView, HttpError> {
         let plugin = self.running(key)?;
         let label = plugin.entry.info.screen.clone();
+        let label = label.or_404()?;
+        let mut screen = plugin.plugin.screen(&admin().ctx(&plugin, 0)).await?;
+        for block in &mut screen.blocks {
+            if let Block::Page { url, .. } = block {
+                *url = format!("{}{TOOL}{key}/{url}", self.url);
+            }
+        }
         Ok(ScreenView {
             key: key.to_string(),
-            label: label.or_404()?,
-            screen: plugin.plugin.screen(&admin().ctx(&plugin, 0)).await?,
+            label,
+            screen,
         })
+    }
+
+    /// A page that a plugin made itself, inside its screen.
+    pub async fn tool(&self, key: &str, path: &str, req: Request) -> Reply {
+        let plugin = self.running(key)?;
+        let ctx = admin().ctx(&plugin, 0);
+        plugin.plugin.on_panel(&ctx, path, req).await
     }
 
     /// What someone reads on the page of their account.
