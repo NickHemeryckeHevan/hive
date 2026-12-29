@@ -5,24 +5,11 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
 <title>{% block title %}{{ panel }}{% endblock %}</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Cpath d='M50 6 88 28v44L50 94 12 72V28Z' fill='%237cc0a9' stroke='%237cc0a9' stroke-width='10' stroke-linejoin='round'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="{{ base }}/admin.css">
+<script src="{{ base }}/admin.js"></script>
 </head>
-<body>
-{% if who %}
-<header class="top">
-  <a class="brand" href="{{ base }}/">{{ panel }}</a>
-  <nav>
-    {% for link in nav %}<a href="{{ link.url }}"{% if link.active %} aria-current="page"{% endif %}>{{ link.label }}</a>{% endfor %}
-  </nav>
-  <div class="me">
-    <span>{{ who }}</span>
-    {% if can_log_out %}<form method="post" action="{{ base }}/logout"><button class="quiet">Log out</button></form>{% endif %}
-  </div>
-</header>
-{% endif %}
-<main{% if not who %} class="narrow"{% endif %}>
-{% if notice %}<p class="notice" role="status">{{ notice }}</p>{% endif %}
-{% block main %}{% endblock %}
-</main>
+<body class="hive-admin">
+{% block body %}{% endblock %}
 </body>
 </html>

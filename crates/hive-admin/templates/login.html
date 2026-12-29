@@ -1,7 +1,7 @@
-{% extends "base.html" %}
+{% extends "shell.html" %}
 {% block title %}Log in · {{ panel }}{% endblock %}
 {% block main %}
-<h1>{{ panel }}</h1>
+<h1><span class="mark"></span>{{ panel }}</h1>
 {% if problem %}<p class="problem" role="alert">{{ problem }}</p>{% endif %}
 <form method="post" class="card">
   <div class="field"><label for="name">Name</label>

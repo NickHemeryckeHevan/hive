@@ -1,3 +1,5 @@
+mod front;
+
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus};
@@ -64,11 +66,35 @@ enum Commands {
         #[arg(long)]
         bin: Option<String>,
     },
+    /// The admin panel
+    Admin {
+        #[command(subcommand)]
+        command: AdminCommands,
+    },
     /// Print the routes of the app in this folder
     Routes {
         /// Cargo binary target name (optional)
         #[arg(long)]
         bin: Option<String>,
+    },
+}
+
+#[derive(Subcommand)]
+enum AdminCommands {
+    /// Tell which frontend this project has, and put the panel in it with --write
+    Front {
+        /// Folder of the project
+        #[arg(long, default_value = ".")]
+        dir: PathBuf,
+        /// Where the panel lives, the same as `Admin::at`
+        #[arg(long, default_value = "/admin")]
+        url: String,
+        /// Write the files
+        #[arg(long)]
+        write: bool,
+        /// Replace files that exist already
+        #[arg(long, requires = "write")]
+        force: bool,
     },
 }
 
@@ -104,6 +130,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 exit_like(cargo("run", bin.as_deref()).envs(envs).status()?);
             }
         }
+        Commands::Admin {
+            command:
+                AdminCommands::Front {
+                    dir,
+                    url,
+                    write,
+                    force,
+                },
+        } => print!("{}", front::front(&dir, &url, write, force)?),
         Commands::Routes { bin } => {
             // The app only starts up to its routes; DEBUG spares it a missing secret key.
             let envs = [("HIVE_PRINT_ROUTES", "1"), ("HIVE_DEBUG", "1")];

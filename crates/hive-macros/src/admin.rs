@@ -38,6 +38,8 @@ pub fn expand(input: DeriveInput) -> syn::Result<TokenStream> {
     let mut name = words(&input.ident.to_string());
     let mut plural = None;
     let mut readonly = false;
+    let mut look = TokenStream::new();
+    let mut waiting: Option<LitStr> = None;
     for attr in input.attrs.iter().filter(|a| a.path().is_ident("admin")) {
         attr.parse_nested_meta(|meta| {
             if meta.path.is_ident("name") {
@@ -46,8 +48,25 @@ pub fn expand(input: DeriveInput) -> syn::Result<TokenStream> {
                 plural = Some(meta.value()?.parse::<LitStr>()?.value());
             } else if meta.path.is_ident("readonly") {
                 readonly = true;
+            } else if meta.path.is_ident("icon") {
+                let icon = meta.value()?.parse::<LitStr>()?;
+                look.extend(quote!(.icon(#icon)));
+            } else if meta.path.is_ident("group") {
+                let group = meta.value()?.parse::<LitStr>()?;
+                look.extend(quote!(.group(#group)));
+            } else if meta.path.is_ident("waiting") {
+                let pair;
+                syn::parenthesized!(pair in meta.input);
+                let field = pair.parse::<LitStr>()?;
+                pair.parse::<Token![,]>()?;
+                let value = pair.parse::<LitStr>()?;
+                look.extend(quote!(.waiting(#field, #value)));
+                waiting = Some(field);
             } else {
-                return Err(meta.error("expected `name`, `plural` or `readonly`"));
+                return Err(meta.error(
+                    "expected `name`, `plural`, `readonly`, `icon`, `group` or \
+                     `waiting(\"field\", \"value\")`",
+                ));
             }
             Ok(())
         })?;
@@ -68,6 +87,17 @@ pub fn expand(input: DeriveInput) -> syn::Result<TokenStream> {
         }
         let options = field_options(field)?;
         parsed.push((field, options));
+    }
+
+    if let Some(field) = &waiting
+        && !parsed
+            .iter()
+            .any(|(f, _)| f.ident.as_ref().is_some_and(|i| *i == field.value()))
+    {
+        return Err(syn::Error::new_spanned(
+            field,
+            "`waiting` needs the name of a field of this struct",
+        ));
     }
 
     // Without #[admin(id)] the field named `id` is it.
@@ -129,6 +159,13 @@ pub fn expand(input: DeriveInput) -> syn::Result<TokenStream> {
         });
     }
 
+    let look = (!look.is_empty()).then(|| {
+        quote! {
+            fn look() -> hive_admin::Look {
+                hive_admin::Look::default() #look
+            }
+        }
+    });
     let ident = &input.ident;
     let (impl_generics, ty_generics, where_clause) = input.generics.split_for_impl();
     Ok(quote! {
@@ -141,6 +178,7 @@ pub fn expand(input: DeriveInput) -> syn::Result<TokenStream> {
                     fields: vec![#(#out),*],
                 }
             }
+            #look
         }
     })
 }

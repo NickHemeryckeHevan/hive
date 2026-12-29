@@ -1,18 +1,20 @@
 {% extends "base.html" %}
-{% block main %}
-<h1>Overview</h1>
-{% if rows %}
-<div class="table"><table>
-  <thead><tr><th>What</th><th class="number">Items</th><th></th></tr></thead>
-  <tbody>
-  {% for row in rows %}
-    <tr><td><a class="strong" href="{{ row.url }}">{{ row.name }}</a></td>
-      <td class="number">{% if row.count is none %}<span class="bad">can't read</span>{% else %}{{ row.count }}{% endif %}</td>
-      <td class="right">{% if not row.readonly %}<a href="{{ row.url }}add">Add</a>{% endif %}</td></tr>
-  {% endfor %}
-  </tbody>
-</table></div>
-{% else %}
-<p class="empty">Nothing to manage yet. Add a model to the panel: <code>Admin::new().model::&lt;Task&gt;(store)</code></p>
-{% endif %}
+{% block body %}
+<div class="home">
+<header>
+  <div class="brand"><span class="mark"></span><b>{{ panel }}</b></div>
+  <span class="who">{{ who.name }}</span>
+  {% if can_log_out %}<form method="post" action="{{ base }}/logout"><button>{{ icon("leave") }}Log out</button></form>{% endif %}
+</header>
+<main>
+  <h1 class="sr">Home</h1>
+  {% if notice %}<p class="notice" role="status">{{ notice }}</p>{% endif %}
+  <ul class="cells" data-rings="{{ home.rings }}" data-rows="{{ home.rows }}">
+    <li class="cell middle"><div class="face"><span class="hello">Hello, {{ who.name }}</span><span class="waits">{% if home.waiting %}{{ home.waiting }} waiting{% else %}Nothing waits{% endif %}</span></div></li>
+    {% for cell in home.cells %}<li class="cell {{ 'tone-' ~ cell.tone if cell.tone else cell.kind }}"><a class="face" href="{{ cell.url }}">{{ icon(cell.icon) }}<span class="label">{{ cell.label }}</span>{% if cell.waiting %}<b class="badge">{{ cell.waiting if cell.waiting < 100 else "99+" }}<span class="sr"> waiting</span></b>{% endif %}{% if cell.problem %}<span class="bad">can't read</span>{% endif %}</a></li>
+    {% endfor %}
+  </ul>
+  {% if home.cells|selectattr("tone")|list|length == 0 %}<p class="sr">Nothing to manage yet.</p>{% endif %}
+</main>
+</div>
 {% endblock %}

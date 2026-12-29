@@ -5,3 +5,7 @@ recipe.json
 .env
 .env.local
 .DS_Store
+node_modules
+/examples/*/dist
+.angular
+/examples/admin-angular/src/hive-admin

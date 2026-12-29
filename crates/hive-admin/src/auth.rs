@@ -19,6 +19,7 @@ const FAILURE_WINDOW: Duration = Duration::from_secs(15 * 60);
 
 pub(crate) type CheckLogin =
     Arc<dyn Fn(String, String) -> BoxFuture<'static, Result<bool, HttpError>> + Send + Sync>;
+pub(crate) type FullRights = Arc<dyn Fn(String) -> BoxFuture<'static, bool> + Send + Sync>;
 pub(crate) type Guard = Arc<dyn Fn() -> BoxFuture<'static, Option<String>> + Send + Sync>;
 
 /// How people are let in.
@@ -32,8 +33,17 @@ pub(crate) enum Access {
     Guard { login_url: String, allow: Guard },
 }
 
+/// Whoever is using the panel.
+#[derive(Debug, Clone, Serialize)]
+pub(crate) struct Person {
+    pub name: String,
+    /// May also change plugins; see [`Admin::full_rights`](crate::Admin::full_rights).
+    pub full: bool,
+}
+
 pub(crate) struct Auth {
     access: Access,
+    full_rights: Option<FullRights>,
     secret: String,
     /// With [`Access::Config`]: the name and the proof of name and password.
     account: Option<(String, Vec<u8>)>,
@@ -52,9 +62,15 @@ struct Login {
 }
 
 impl Auth {
-    pub fn new(access: Access, config: &Config, secret: String) -> Result<Self, String> {
+    pub fn new(
+        access: Access,
+        full_rights: Option<FullRights>,
+        config: &Config,
+        secret: String,
+    ) -> Result<Self, String> {
         let mut auth = Self {
             access,
+            full_rights,
             secret,
             account: None,
             failures: Mutex::default(),
@@ -116,6 +132,22 @@ impl Auth {
             None => true,
         };
         (still_valid && age < STAY_LOGGED_IN).then_some(login.name)
+    }
+
+    /// The person who is logged in, with what they may do.
+    pub async fn person(&self) -> Option<Person> {
+        let name = self.who().await?;
+        // Asked every time, so taking rights away works at once.
+        let full = match &self.full_rights {
+            Some(has) => has(name.clone()).await,
+            None => true,
+        };
+        Some(Person { name, full })
+    }
+
+    /// Whether the one account is in the configuration of the server.
+    pub fn uses_config(&self) -> bool {
+        self.account.is_some()
     }
 
     /// The app's own login page, if it has one.

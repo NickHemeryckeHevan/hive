@@ -1,0 +1,15 @@
+{% extends "shell.html" %}
+{% block title %}{{ label }} · {{ panel }}{% endblock %}
+{% block main %}
+<div class="head"><h1>{{ label }}</h1></div>
+{% for block in blocks %}
+{% if block.kind == "text" %}<p>{{ block.text }}</p>
+{% elif block.rows %}
+<div class="table"><table>
+  <thead><tr>{% for c in block.columns %}<th>{{ c }}</th>{% endfor %}</tr></thead>
+  <tbody>{% for row in block.rows %}<tr>{% for text in row %}<td>{{ text }}</td>{% endfor %}</tr>{% endfor %}</tbody>
+</table></div>
+{% else %}<p class="empty">{{ block.empty }}</p>
+{% endif %}
+{% endfor %}
+{% endblock %}

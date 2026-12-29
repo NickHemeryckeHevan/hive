@@ -71,6 +71,13 @@ pub trait AdminStore<T: AdminModel>: Send + Sync + 'static {
     fn update(&self, id: &str, item: T) -> impl Future<Output = Result<(), HttpError>> + Send;
 
     fn delete(&self, id: &str) -> impl Future<Output = Result<(), HttpError>> + Send;
+
+    /// How many items wait for someone, for the number on the cell. `None`: count what
+    /// `#[admin(waiting("status", "new"))]` on the model says, if anything. Asked for on every
+    /// page of the panel, so keep it quick.
+    fn waiting(&self) -> impl Future<Output = Result<Option<usize>, HttpError>> + Send {
+        async { Ok(None) }
+    }
 }
 
 impl<T: AdminModel, S: AdminStore<T>> AdminStore<T> for Arc<S> {
@@ -91,6 +98,9 @@ impl<T: AdminModel, S: AdminStore<T>> AdminStore<T> for Arc<S> {
     }
     async fn delete(&self, id: &str) -> Result<(), HttpError> {
         (**self).delete(id).await
+    }
+    async fn waiting(&self) -> Result<Option<usize>, HttpError> {
+        (**self).waiting().await
     }
 }
 
@@ -183,6 +193,7 @@ pub(crate) trait Resource: Send + Sync {
     fn create(&self, item: Item) -> BoxFuture<'_, Result<(), HttpError>>;
     fn update<'a>(&'a self, id: &'a str, item: Item) -> BoxFuture<'a, Result<(), HttpError>>;
     fn delete<'a>(&'a self, id: &'a str) -> BoxFuture<'a, Result<(), HttpError>>;
+    fn waiting(&self) -> BoxFuture<'_, Result<Option<usize>, HttpError>>;
 }
 
 pub(crate) struct Typed<T, S> {
@@ -235,6 +246,10 @@ impl<T: AdminModel, S: AdminStore<T>> Resource for Typed<T, S> {
 
     fn delete<'a>(&'a self, id: &'a str) -> BoxFuture<'a, Result<(), HttpError>> {
         Box::pin(async move { self.store.delete(id).await })
+    }
+
+    fn waiting(&self) -> BoxFuture<'_, Result<Option<usize>, HttpError>> {
+        Box::pin(self.store.waiting())
     }
 }
 

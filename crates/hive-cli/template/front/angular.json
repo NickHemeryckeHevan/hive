@@ -1,0 +1,12 @@
+"admin": {
+  "browser": "src/admin.ts",
+  "index": "src/admin.html",
+  "outputPath": { "base": "dist-admin", "browser": "" },
+  "deployUrl": "%url%/",
+  "outputHashing": "all",
+  "optimization": { "scripts": true, "styles": { "minify": true, "inlineCritical": false }, "fonts": false },
+  "styles": ["src/hive-admin/core/admin.css", "src/hive-admin/core/cells.css"],
+  "polyfills": [],
+  "assets": [],
+  "budgets": []
+}

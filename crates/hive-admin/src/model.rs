@@ -10,6 +10,39 @@ pub(crate) type Item = Map<String, Value>;
 /// A struct the admin panel can show. Use `#[derive(AdminModel)]`.
 pub trait AdminModel: Serialize + DeserializeOwned + Send + Sync + 'static {
     fn meta() -> ModelMeta;
+
+    /// How the cell of this model looks on the first screen.
+    fn look() -> Look {
+        Look::default()
+    }
+}
+
+/// The cell of a model: `#[admin(icon = "cart", group = "Shop", waiting("status", "new"))]`.
+#[derive(Debug, Clone, Default)]
+pub struct Look {
+    pub(crate) icon: Option<String>,
+    pub(crate) group: Option<String>,
+    pub(crate) waiting: Option<(String, String)>,
+}
+
+impl Look {
+    /// One of the names in `web/core/icons.json`.
+    pub fn icon(mut self, name: impl Into<String>) -> Self {
+        self.icon = Some(name.into());
+        self
+    }
+
+    /// Cells of one group stand together and have one colour.
+    pub fn group(mut self, name: impl Into<String>) -> Self {
+        self.group = Some(name.into());
+        self
+    }
+
+    /// Items with this value in this field wait for someone; the cell shows how many.
+    pub fn waiting(mut self, field: impl Into<String>, value: impl Into<String>) -> Self {
+        self.waiting = Some((field.into(), value.into()));
+        self
+    }
 }
 
 /// Description of a model, made by `#[derive(AdminModel)]`.

@@ -198,7 +198,7 @@ async fn add_task(new: Json<NewTask>) -> Reply<Created<Task>> {
 ```ts
 import { api, ApiError } from "./api";
 try {
-  const task = await api.addTask({ title: "Feed the bees", priority: 1 });
+  const task = await api.addTask({ title: "Water the plants", priority: 1 });
 } catch (e) {
   if (e instanceof ApiError) show(e.fields.title);
 }
@@ -339,7 +339,132 @@ App::new()
 - **Field options**: `#[admin(id)]`, `id, manual`, `title`, `label = "…"`, `help = "…"`, `long`,
   `optional`, `readonly`, `hidden`, `date`, `datetime`, `choices("a", "b")`. On the struct: `name`,
   `plural`, `readonly`.
+- **The first screen** has a cell for every model. On the struct: `icon = "cart"`, `group = "Shop"`,
+  and `waiting("status", "new")` for a badge that counts those items (write `AdminStore::waiting` to
+  let the database count). A page of your own gets a cell with
+  `.cell(Cell::new("reports", "Reports").url("/reports"))`.
 - `abort!(400, "That title is taken")` in your store shows that text above the form.
+
+### Who draws the panel
+
+By default Hive does, with plain HTML and a little CSS; there is no build step, and it works without
+JavaScript. The same panel also exists as a component for React, Vue, Svelte and Angular, so you can add
+screens and field editors of your own:
+
+```bash
+hive admin front            # which frontend does this project have?
+hive admin front --write    # put the panel in it, and tell which two lines to add
+```
+
+```rust
+Admin::new().front(Front::app("web/dist-admin/admin.html"))
+```
+
+```tsx
+<HiveAdmin screens={{ report: StockReport }} fields={{ 'orders.status': StatusEditor }} />
+```
+
+A screen belongs to the cell with that key; a field editor to a field, or to a field of one model.
+The files are yours after that; `--force` replaces them with newer ones. They use the JSON
+below `/admin/api/`, which has the same rules as the pages, and which your screens can use as well.
+Every front has a small example: [`examples/admin`](examples/admin).
+
+### Plugins
+
+Extra features that people switch on in the panel. They are part of your program:
+
+```rust
+use hive::hive_admin::plugins::{Maintenance, Redirects, Webhook};
+
+Admin::new()
+    .plugin(Redirects::new())
+    .plugin(Maintenance::new())
+    .plugin(Webhook::new()) // feature `admin-webhook`
+    .event("order.created", "Someone ordered") // for lists to choose from
+```
+
+Tell them what happens with `admin().event("order.created", &order)`. A plugin of your own only has
+to say its name; everything else is there if you need it. A complete one:
+
+```rust
+use std::collections::BTreeSet;
+use std::sync::Mutex;
+
+use hive::hive_admin::{Ctx, Event, Found, Need, Plugin, PluginInfo, Route, Setting};
+use hive::prelude::*;
+
+#[derive(Default)]
+struct Newsletter(Mutex<BTreeSet<String>>); // yours would keep them in a database
+
+impl Plugin for Newsletter {
+    fn info(&self) -> PluginInfo {
+        PluginInfo::new("newsletter", "Newsletter")
+            .about("Collects email addresses.")
+            .setting(Setting::number("most", "At most").min(1.0).default("1000"))
+    }
+    fn needs(&self) -> Vec<Need> {
+        vec![Need::ReadsPeople]
+    }
+    fn events(&self) -> Vec<Event> {
+        vec![Event::new("newsletter.joined", "Someone signed up")]
+    }
+    fn routes(&self) -> Vec<Route> {
+        vec![Route::post("join").per_minute(5)] // POST /_p/newsletter/join
+    }
+    async fn on_route(&self, ctx: &Ctx, _path: &str, req: Request) -> Reply {
+        let email: String = req.json().await?;
+        let mut all = self.0.lock().unwrap();
+        if all.len() as f64 >= ctx.number("most").unwrap_or(1000.0) {
+            abort!(409, "The list is full");
+        }
+        ctx.emit("newsletter.joined", &email);
+        all.insert(email);
+        Ok("Welcome!".into_response())
+    }
+    async fn find_person(&self, _ctx: &Ctx, email: &str) -> Result<Vec<Found>, HttpError> {
+        let found = self.0.lock().unwrap().contains(email);
+        Ok(Vec::from_iter(found.then(|| {
+            Found::new("Newsletter", json!({ "email": email }))
+        })))
+    }
+    async fn erase_person(&self, _ctx: &Ctx, email: &str) -> Result<usize, HttpError> {
+        Ok(self.0.lock().unwrap().remove(email).into())
+    }
+}
+```
+
+| Write | For |
+| :--- | :--- |
+| `info` | Name, group, icon and settings: `text`, `long`, `secret`, `switch`, `choice`, `number`, `date` |
+| `needs` | What to know before switching it on: `ReadsPeople`, `SendsTo`, `CostsMoney`, `LoadsInBrowser`, `PublicPages` |
+| `missing`, `check` | Why it can't work yet, and what is wrong with the settings |
+| `try_out` | The button "Try it" |
+| `on_request` | Answer a request before the site does |
+| `routes`, `on_route` | Public addresses below `/_p/<key>/`, with a limit per visitor |
+| `head`, `widget` | Tags for every page, and data for your frontend, each with the consent it needs |
+| `jobs`, `run_job` | Work that comes back, with a time limit; two runs never overlap |
+| `on_event`, `events`, `ctx.emit` | Hear what happens, and tell it |
+| `health` | A warning in the store, counted on the first screen |
+| `screen` | A screen of its own, of texts and tables |
+| `find_person`, `erase_person` | Privacy: "Find a person" in the store asks them all |
+
+- **Safe to switch off**: nothing of a plugin runs while it is off, and never on the pages of the
+  panel. Only its answers about a person, and "Try it", also work then.
+- **Who**: everyone in the panel may change plugins, unless you add
+  `.full_rights(|name| async move { name == "lena" })`.
+- **Kept** in `data/admin-plugins.json` (or `ADMIN_PLUGINS_FILE`), which only the app can read; in
+  Docker put it on a volume. Or write your own `PluginStore`. The last 10 settings of each plugin are
+  kept to put back, *with their secrets*: withdraw a leaked key at the service it is for. Every change is
+  in a list: who, when and what, without values. Several servers each read it when they start.
+- **Browser**: hosts that are declared with `LoadsInBrowser` are added to the `Content-Security-Policy`
+  of the site while the plugin is on; scripts from other hosts are left out. What needs consent is only in
+  `/_p/browser.json`. Hive has no cookie banner: your frontend asks, and then loads it.
+- **Jobs** run in the server itself, each server its own. For work that must not get lost use `#[job]`.
+- **Webhook**: posts events as JSON to an https address on the public internet. To check that one is
+  real, compare `Hive-Signature` with `sha256=` and the hexadecimal HMAC-SHA256, with your secret as
+  the key, of the `Hive-Timestamp` header, a dot and the body; and refuse old timestamps.
+
+Plugins that others make, installed without building your program again, are a later step.
 
 ---
 
@@ -356,6 +481,7 @@ App::new()
 | `TRUSTED_PROXIES` | How many reverse proxies are in front; needed for the right `remote_addr` | 0 |
 | `TRUSTED_ORIGINS` | Other origins that may post or open WebSockets here (comma-separated) | |
 | `ADMIN_USER`, `ADMIN_PASSWORD` | Login of the admin panel, if you use it | `admin`, none |
+| `ADMIN_PLUGINS_FILE` | Where the panel keeps which plugins are on, and their settings | `data/admin-plugins.json` |
 | `HEADER_TIMEOUT`, `BODY_TIMEOUT` | Seconds a client may keep the server waiting | 30 |
 | `SHUTDOWN_TIMEOUT` | Seconds running requests get to finish on Ctrl+C or SIGTERM | 30 |
 | `DATABASE_URL` | Which database `Db::from_env()` opens (environment only, without `HIVE_`) | |
@@ -424,8 +550,9 @@ App::new()
 | [`crates/hive-db`](crates/hive-db) | SQLite and Postgres, only with the features `sqlite` and `postgres` |
 | [`crates/hive-jobs`](crates/hive-jobs) | Queue and schedules, only with the feature `jobs` |
 | [`crates/hive-testing`](crates/hive-testing) | In-process `TestClient` with persistent cookie jar and response assertions |
-| [`crates/hive-cli`](crates/hive-cli) | Developer CLI (`hive new`, `hive run`, `hive routes`, `hive types`, `hive openapi`) |
+| [`crates/hive-cli`](crates/hive-cli) | Developer CLI (`hive new`, `hive run`, `hive routes`, `hive types`, `hive openapi`, `hive admin front`) |
 | [`examples/demo`](examples/demo) | Full demo app combining Blueprints, hooks, sessions, flash messages, MiniJinja templates, and static assets |
+| [`examples/admin`](examples/admin) | The admin panel with plugins, on made-up data; `admin-react`, `admin-vue`, `admin-svelte` and `admin-angular` are its other fronts |
 
 ---
 

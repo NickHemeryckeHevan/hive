@@ -4,6 +4,16 @@
 
 - Hive is now under the MIT License: anybody can use it for anything, as long as the copyright notice stays.
 - Three branches: `stable`, `dev` and `experimental`. See `CONTRIBUTING.md`.
+- **Admin panel, new look**: the first screen has a cell for everything there is to manage, with a
+  badge for what waits (`#[admin(icon = "…", group = "…", waiting("status", "new"))]`, `Admin::cell`).
+  The lists and forms keep their addresses.
+- **Fronts**: the panel as a component for React, Vue, Svelte and Angular, on a JSON API
+  (`Admin::front`, `hive admin front --write`).
+- **Plugins**: a store in the panel to switch features on, with settings that can be put back, jobs,
+  warnings, public addresses, events and a search for what is kept about a person (`Admin::plugin`,
+  `Plugin`). Hive brings `Redirects`, `Maintenance` and, with the feature `admin-webhook`, `Webhook`.
+  `Admin::full_rights` says who may change them.
+- The pages of the panel have a stricter `Content-Security-Policy`.
 
 ## 0.1.0 (2026-12-29)
 

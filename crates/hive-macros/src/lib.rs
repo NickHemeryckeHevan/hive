@@ -830,7 +830,9 @@ pub fn errorhandler(attr: TokenStream, item: TokenStream) -> TokenStream {
 /// On a field: `id`, `manual` (an id that people type in, instead of one your store makes),
 /// `title` (names the item in headings), `label = "..."`, `help = "..."`, `long`, `optional`,
 /// `readonly`, `hidden`, `date`, `datetime`, `choices("a", "b")`.
-/// On the struct: `name = "..."`, `plural = "..."`, `readonly`.
+/// On the struct: `name = "..."`, `plural = "..."`, `readonly`, and for its cell on the first screen
+/// `icon = "cart"`, `group = "Shop"`, `waiting("status", "new")` (the number on the cell counts the
+/// items with that value).
 #[proc_macro_derive(AdminModel, attributes(admin))]
 pub fn derive_admin_model(item: TokenStream) -> TokenStream {
     let input = parse_macro_input!(item as syn::DeriveInput);

@@ -16,6 +16,8 @@ websockets = ["dep:hive-ws"]
 testing = ["dep:hive-testing"]
 # An admin panel like Django's. Not on by default.
 admin = ["dep:hive-admin", "macros", "sessions"]
+# The plugin for that panel that sends events of the app to an https address.
+admin-webhook = ["admin", "hive-admin/webhook"]
 compression = ["dep:hive-compress"]
 docs = ["dep:hive-docs", "macros"]
 # The database helper, for one kind of database or both.

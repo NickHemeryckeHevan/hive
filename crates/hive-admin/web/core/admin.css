@@ -1,0 +1,278 @@
+/* The look of the panel, the same in every front. Light only. Everything is inside .hive-admin, so
+   it can live in the page of another app. Where the cells go is in cells.css. */
+.hive-admin {
+  --leaf: #7cc0a9; --leaf-hover: #92d0bb; --leaf-soft: #e0f0ea; --moss: #1f6656; --moss-dark: #164c40;
+  --pine: #16302b; --pine-light: #24463f; --mist: #c5dfe8; --sage: #b5dccd;
+  --dew: #f3f6f4; --card: #fff; --ink: #1b2422; --soft: #54635e; --line: #d8e1dd; --edge: #a9b9b3;
+  --danger: #a8231c; --danger-soft: #fbeceb;
+  --hexagon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 115.47' preserveAspectRatio='none'%3E%3Cpath d='M50 5.77 95 31.75v51.97L50 109.7 5 83.72V31.75Z' stroke='%23000' stroke-width='10' stroke-linejoin='round'/%3E%3C/svg%3E");
+  color-scheme: light;
+  box-sizing: border-box; min-height: 100vh; min-height: 100dvh;
+  background: var(--dew); color: var(--ink);
+  font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", sans-serif;
+  -webkit-text-size-adjust: 100%;
+}
+body.hive-admin, body:has(.hive-admin) { margin: 0; }
+.hive-admin *, .hive-admin ::before, .hive-admin ::after { box-sizing: border-box; }
+.hive-admin a { color: var(--moss); text-underline-offset: 2px; }
+.hive-admin a:hover { color: var(--moss-dark); }
+.hive-admin :focus-visible { outline: 3px solid var(--moss); outline-offset: 2px; }
+.hive-admin h1:focus { outline: none; }
+.hive-admin h1 { font-size: 24px; line-height: 1.25; font-weight: 600; margin: 0; overflow-wrap: anywhere; }
+.hive-admin h2 { font-size: 16px; line-height: 1.4; font-weight: 600; margin: 0; }
+.hive-admin p { margin: 0 0 12px; }
+.hive-admin .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.hive-admin .icon { width: 20px; height: 20px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.hive-admin .mark { display: inline-block; flex: none; width: 22px; height: 25.4px; background: var(--leaf); mask: var(--hexagon) center / 100% 100% no-repeat; }
+
+/* --- buttons and fields --- */
+.hive-admin button, .hive-admin .button {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 38px; padding: 7px 14px;
+  font: inherit; font-weight: 550; line-height: 1.4; color: var(--ink); background: var(--card);
+  border: 1px solid var(--edge); border-radius: 6px; text-decoration: none; cursor: pointer;
+}
+.hive-admin :is(button, .button):hover { color: var(--ink); border-color: var(--moss); background: var(--leaf-soft); }
+.hive-admin :is(button, .button).main { background: var(--leaf); border-color: var(--leaf); }
+.hive-admin :is(button, .button).main:hover { background: var(--leaf-hover); border-color: var(--leaf-hover); }
+.hive-admin button.danger { background: var(--danger); border-color: var(--danger); color: #fff; }
+.hive-admin button.danger:hover { background: #8c1c16; }
+.hive-admin button:disabled { opacity: .55; cursor: default; }
+.hive-admin a.danger { color: var(--danger); }
+.hive-admin :is(input:not([type=checkbox]), select, textarea) {
+  font: inherit; color: inherit; width: 100%; min-height: 38px; padding: 7px 10px;
+  border: 1px solid #82938c; border-radius: 6px; background: var(--card);
+}
+.hive-admin input[type=checkbox] { width: 18px; height: 18px; margin: 0; flex: none; accent-color: var(--moss); }
+.hive-admin textarea { display: block; resize: vertical; }
+.hive-admin .code { font-family: ui-monospace, monospace; font-size: 13.5px; }
+.hive-admin :is(.short, input[type=date], input[type=datetime-local]) { max-width: 240px; }
+.hive-admin .field { margin-bottom: 18px; }
+.hive-admin .field > label:not(.check), .hive-admin .field > .label { display: block; font-weight: 550; margin-bottom: 4px; }
+.hive-admin .field small { margin-left: 4px; font-weight: 400; color: var(--soft); }
+.hive-admin .check { display: inline-flex; align-items: center; gap: 8px; }
+.hive-admin .fixed { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--soft); }
+.hive-admin .note { margin: 4px 0 0; font-size: 13.5px; color: var(--soft); }
+.hive-admin .bad { color: var(--danger); }
+.hive-admin .wrong :is(input, select, textarea) { border-color: var(--danger); }
+.hive-admin .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.hive-admin .actions .danger { margin-left: auto; }
+.hive-admin .actions button.danger { margin-left: 0; }
+
+/* A switch is a button with role=switch, so it also works in a plain form. */
+.hive-admin button.switch { min-height: 0; padding: 0; width: 46px; height: 26px; flex: none; justify-content: flex-start; border-radius: 13px; border: 1px solid #6f817a; background: #6f817a; }
+.hive-admin button.switch::before { content: ""; width: 20px; height: 20px; margin-left: 2px; border-radius: 50%; background: #fff; transition: transform .15s; }
+.hive-admin button.switch:hover { background: #5b6c66; border-color: #5b6c66; }
+.hive-admin button.switch[aria-checked=true] { background: var(--moss); border-color: var(--moss); }
+.hive-admin button.switch[aria-checked=true]::before { transform: translateX(20px); }
+
+/* --- messages --- */
+.hive-admin :is(.notice, .problem) { padding: 10px 14px; margin: 0 0 16px; border: 1px solid var(--line); border-left: 4px solid var(--leaf); border-radius: 6px; background: var(--card); }
+.hive-admin .problem { border-left-color: var(--danger); background: var(--danger-soft); color: var(--danger); }
+.hive-admin .empty { padding: 28px 20px; color: var(--soft); background: var(--card); border: 1px dashed var(--edge); border-radius: 8px; }
+.hive-admin .busy { padding: 28px 0; color: var(--soft); }
+
+/* --- the first screen --- */
+.hive-admin .home { position: relative; display: flex; flex-direction: column; min-height: inherit; overflow: hidden; }
+.hive-admin .home > header { position: relative; z-index: 1; display: flex; align-items: center; gap: 8px 16px; padding: 14px 24px; }
+.hive-admin .home .brand { flex: 1; display: flex; align-items: center; gap: 10px; min-width: 0; font-weight: 650; font-size: 17px; }
+.hive-admin .home .brand b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: inherit; }
+.hive-admin .home main { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 8px 12px 48px; }
+.hive-admin .home :is(.notice, .problem) { position: relative; z-index: 1; }
+.hive-admin .cells {
+  --r: 1; --rows: 3; --wide: 190px;
+  --fit: max(104px, min((100vw - 48px) / (2 * var(--r) + 1), (100vh - 150px) / (1.7320508 * var(--r) + 1.1547), var(--wide)));
+  --w: var(--fit);
+  --p: calc(var(--w) * .8660254);
+  --h: calc(var(--p) * 4 / 3);
+  --top: 50%;
+  position: relative; flex: none; margin: 0; padding: 0; list-style: none;
+  width: calc((2 * var(--r) + 1) * var(--w)); height: calc(2 * var(--r) * var(--p) + var(--h));
+}
+/* Whole pixels, so the lines behind the cells stay exactly under them. */
+@supports (width: round(down, 1.5px, 1px)) {
+  .hive-admin .cells { --w: round(down, var(--fit), 2px); --p: round(calc(var(--w) * .8660254), 1px); }
+}
+/* Open places: lines on the same grid, around the cell in the middle. */
+.hive-admin .cells::before {
+  content: ""; position: absolute; left: 50%; top: var(--top); width: 240vmax; height: 240vmax; translate: -50% -50%; pointer-events: none;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 173.2' preserveAspectRatio='none'%3E%3Cpath d='M50 0v28.87L100 57.73v57.74L50 144.33 0 115.47V57.73L50 28.87M50 144.33v28.87' fill='none' stroke='%231f6656' stroke-opacity='.2' stroke-width='1.2' vector-effect='non-scaling-stroke'/%3E%3C/svg%3E") center / var(--w) calc(2 * var(--p));
+  mask: radial-gradient(closest-side, #000 25%, transparent 75%);
+}
+.hive-admin .cell {
+  --x: var(--wx); --y: var(--wy);
+  position: absolute; left: 50%; top: var(--top); width: var(--w); height: var(--h); pointer-events: none;
+  transform: translate(calc(-50% + var(--x) * var(--w)), calc(-50% + var(--y) * var(--p)));
+  animation: hive-settle .5s cubic-bezier(.2, .7, .3, 1) backwards; animation-delay: calc(var(--d) * 60ms);
+}
+@keyframes hive-settle { from { opacity: 0; transform: translate(-50%, -50%) scale(.8); } }
+.hive-admin[data-settled] .cell, [data-settled] .hive-admin .cell { animation: none; }
+.hive-admin .face {
+  --tone: var(--card); --icon: var(--moss);
+  position: relative; isolation: isolate; width: 100%; height: 100%; padding: 14% 12%; pointer-events: auto;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; text-align: center;
+  clip-path: polygon(50% 0, 100% 25%, 100% 75%, 50% 100%, 0 75%, 0 25%);
+  color: var(--ink); text-decoration: none; font-weight: 550; line-height: 1.25;
+}
+.hive-admin .face::before, .hive-admin .face::after { content: ""; position: absolute; z-index: -1; inset: 3px; background: color-mix(in srgb, var(--tone), var(--ink) 14%); mask: var(--hexagon) center / 100% 100% no-repeat; }
+.hive-admin .face::after { inset: 4px; background: var(--tone); transition: background-color .15s; }
+.hive-admin a.face:hover { color: var(--ink); }
+.hive-admin a.face:hover::after { background: color-mix(in srgb, var(--tone) 78%, white); }
+.hive-admin a.face:focus-visible { outline: none; }
+.hive-admin a.face:focus-visible::before { inset: 0; background: var(--ink); }
+.hive-admin a.face:focus-visible::after { inset: 5px; }
+.hive-admin .face .icon { width: clamp(24px, calc(var(--w) * .2), 34px); height: clamp(24px, calc(var(--w) * .2), 34px); stroke-width: 1.5; color: var(--icon); }
+.hive-admin .face .label { max-width: 100%; overflow-wrap: break-word; hyphens: auto; font-size: clamp(12.5px, calc(var(--w) * .1), 16px); }
+.hive-admin .tone-1 .face { --tone: var(--leaf); --icon: var(--pine); }
+.hive-admin .tone-1 a.face:hover::after { background: var(--leaf-hover); }
+.hive-admin .tone-2 .face { --tone: var(--mist); --icon: var(--pine); }
+.hive-admin .tone-3 .face { --tone: var(--sage); --icon: var(--pine); }
+.hive-admin .tone-4 .face { --tone: var(--leaf-soft); }
+.hive-admin .middle .face, .hive-admin .tone-5 .face { --tone: var(--pine); --icon: var(--leaf); color: #fff; }
+.hive-admin .tone-5 a.face:hover { color: #fff; }
+.hive-admin .tone-5 a.face:hover::after { background: var(--pine-light); }
+.hive-admin .middle .hello { max-width: 100%; overflow-wrap: anywhere; font-size: clamp(14px, calc(var(--w) * .115), 20px); font-weight: 600; }
+.hive-admin .middle .waits { font-size: clamp(12px, calc(var(--w) * .085), 14.5px); font-weight: 400; color: #d5e6e0; }
+/* The open place to fill: only lines. */
+.hive-admin .store .face { --tone: var(--dew); }
+.hive-admin .store .face::before { background: var(--moss); opacity: .55; }
+.hive-admin .badge {
+  display: inline-grid; place-items: center; min-width: 22px; height: 22px; padding: 0 6px; border-radius: 11px;
+  background: var(--pine); color: #fff; font-size: 12.5px; font-weight: 650; line-height: 1; font-variant-numeric: tabular-nums;
+}
+.hive-admin .face .badge { position: absolute; top: 19%; left: calc(50% + clamp(12px, calc(var(--w) * .1), 17px)); box-shadow: 0 0 0 2px var(--tone); }
+.hive-admin .tone-5 .badge, .hive-admin .side .badge { background: var(--leaf); color: var(--ink); }
+.hive-admin .face .bad { font-size: 12px; font-weight: 400; }
+
+/* --- the bar and the menu --- */
+.hive-admin .bar { position: sticky; top: 0; z-index: 20; display: flex; align-items: stretch; height: 48px; background: var(--pine); }
+.hive-admin .bar :is(a, button, .who) { min-height: 0; display: flex; align-items: center; gap: 10px; padding: 0 14px; border: 0; border-radius: 0; background: none; color: #fff; font-weight: 500; text-decoration: none; white-space: nowrap; }
+.hive-admin .bar :is(a, button):hover { background: var(--pine-light); color: #fff; }
+.hive-admin .bar .home-link { min-width: 0; margin-right: auto; font-weight: 600; }
+.hive-admin .bar .home-link b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: inherit; }
+.hive-admin .bar form { display: flex; margin: 0; }
+.hive-admin .bar .icon { color: var(--leaf); }
+.hive-admin :is(.bar, .side) :focus-visible { outline-color: var(--leaf); outline-offset: -4px; }
+.hive-admin .shell { display: flex; align-items: flex-start; }
+.hive-admin .side {
+  position: sticky; top: 48px; inset-inline: auto; z-index: 10; display: flex; flex-direction: column; flex: none;
+  width: 212px; height: calc(100vh - 48px); height: calc(100dvh - 48px); max-width: none; max-height: none; margin: 0; padding: 8px 0 16px; border: 0;
+  overflow: hidden auto; background: var(--pine); color: #fff;
+}
+.hive-admin .side ul { margin: 0; padding: 0; list-style: none; }
+.hive-admin .side li.first:not(:first-child) { margin-top: 7px; padding-top: 7px; border-top: 1px solid rgb(255 255 255 / .13); }
+.hive-admin .side a, .hive-admin .side .fold { position: relative; display: flex; align-items: center; justify-content: flex-start; gap: 12px; width: 100%; min-height: 40px; padding: 6px 16px; border: 0; border-radius: 0; background: none; color: #e8f1ee; font-size: 14.5px; font-weight: 450; line-height: 1.3; text-decoration: none; }
+.hive-admin .side :is(a, .fold):hover { background: var(--pine-light); color: #fff; }
+.hive-admin .side .icon { color: var(--leaf); }
+.hive-admin .side .text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }
+.hive-admin .side a[aria-current], .hive-admin .side a[aria-current]:hover { background: var(--leaf); color: var(--ink); font-weight: 600; }
+.hive-admin .side a[aria-current] .icon { color: var(--pine); }
+.hive-admin .side a[aria-current] .badge { background: var(--pine); color: #fff; }
+.hive-admin .side a[aria-current]::after { content: ""; position: absolute; right: 0; top: 50%; translate: 0 -50%; border: 8px solid transparent; border-right-color: var(--dew); }
+.hive-admin .side .fold { margin-top: 10px; color: #c2d3cd; }
+.hive-admin .menu-button { display: none !important; }
+.hive-admin .page { flex: 1; min-width: 0; max-width: 1280px; padding: 26px 28px 64px; }
+
+.hive-admin .head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px 16px; margin-bottom: 16px; }
+.hive-admin .crumb { margin: 0 0 4px; }
+.hive-admin .card { max-width: 760px; margin-bottom: 20px; padding: 20px; background: var(--card); border: 1px solid var(--line); border-radius: 8px; }
+.hive-admin .card > :first-child { margin-top: 0; }
+.hive-admin .card > :last-child { margin-bottom: 0; }
+
+/* --- lists --- */
+.hive-admin .tools { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 24px; margin-bottom: 14px; }
+.hive-admin .search { display: flex; gap: 8px; width: 320px; max-width: 100%; margin: 0; }
+.hive-admin .filter { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; }
+.hive-admin .filter > span { color: var(--soft); margin-right: 6px; }
+.hive-admin .filter a { padding: 4px 10px; border-radius: 6px; text-decoration: none; }
+.hive-admin .filter a:hover { background: var(--leaf-soft); }
+.hive-admin .filter a[aria-current] { background: var(--sage); color: var(--ink); }
+.hive-admin .table { overflow-x: auto; background: var(--card); border: 1px solid var(--line); border-radius: 8px; }
+.hive-admin table { border-collapse: collapse; width: 100%; }
+.hive-admin :is(th, td) { text-align: left; padding: 9px 14px; vertical-align: baseline; border-bottom: 1px solid var(--line); }
+.hive-admin tbody tr:last-child td { border-bottom: 0; }
+.hive-admin tbody tr:hover { background: #f8faf9; }
+.hive-admin th { font-weight: 550; white-space: nowrap; color: var(--soft); }
+.hive-admin th a { color: inherit; text-decoration: none; }
+.hive-admin th a:hover, .hive-admin th[aria-sort] a { color: var(--ink); }
+.hive-admin td { overflow-wrap: break-word; min-width: 70px; max-width: 420px; }
+.hive-admin .number { text-align: right; font-variant-numeric: tabular-nums; }
+.hive-admin .tick { width: 1px; min-width: 0; padding-right: 0; vertical-align: middle; }
+.hive-admin .tick input { display: block; }
+.hive-admin .tick input[hidden] { display: none; }
+.hive-admin .strong { font-weight: 600; }
+.hive-admin .yes { color: var(--moss); font-weight: 550; }
+.hive-admin .no { color: var(--soft); }
+.hive-admin .foot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px; margin-top: 14px; color: var(--soft); }
+.hive-admin .pages { margin-left: auto; }
+.hive-admin .pages a { margin: 0 8px; }
+.hive-admin pre { overflow: auto; padding: 14px; background: var(--card); border: 1px solid var(--line); border-radius: 8px; }
+
+/* --- plugins --- */
+.hive-admin .group { margin: 24px 0 10px; }
+.hive-admin .plugins { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(320px, 100%), 1fr)); gap: 14px; margin: 0; padding: 0; list-style: none; }
+.hive-admin .plugin { display: flex; flex-direction: column; gap: 10px; }
+.hive-admin .plugins .plugin { margin: 0; }
+/* For fronts that need an element of their own around a few others. */
+.hive-admin .as-is { display: contents; }
+.hive-admin .plugin-head { display: flex; align-items: center; gap: 12px; }
+.hive-admin .plugin-head h2, .hive-admin .plugin-head h1 { flex: 1; min-width: 0; }
+.hive-admin .plugin-head form { display: flex; margin: 0; }
+.hive-admin .chip { display: grid; place-items: center; flex: none; width: 42px; height: 48.5px; background: var(--sage); mask: var(--hexagon) center / 100% 100% no-repeat; color: var(--pine); }
+.hive-admin .is-on .chip { background: var(--leaf); }
+.hive-admin .plugin p { margin: 0; }
+.hive-admin .needs { margin: 0; padding: 0 0 0 18px; color: var(--soft); font-size: 13px; }
+.hive-admin .card.row { display: flex; align-items: center; gap: 12px 20px; margin-bottom: 10px; padding: 12px 20px; }
+.hive-admin .card.row > div { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.hive-admin .card.row :is(form, p) { margin: 0; }
+.hive-admin .facts { display: grid; grid-template-columns: minmax(80px, max-content) 1fr; gap: 6px 20px; }
+.hive-admin .facts dt { color: var(--soft); }
+.hive-admin .facts dd { margin: 0; overflow-wrap: anywhere; }
+.hive-admin .plugin .links form { margin: 0; }
+.hive-admin .plugin .links { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 18px; margin-top: auto; }
+
+/* --- logging in --- */
+.hive-admin .login { max-width: 400px; margin: 0 auto; padding: 14vh 16px 32px; }
+.hive-admin .login h1 { display: flex; align-items: center; gap: 12px; margin-bottom: 20px; }
+.hive-admin .login .mark { width: 34px; height: 39.3px; }
+.hive-admin .login button { width: 100%; }
+
+@media (min-width: 900px) {
+  [data-small] .hive-admin .side, .hive-admin[data-small] .side { width: 56px; }
+  [data-small] .hive-admin .side .text, .hive-admin[data-small] .side .text { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); }
+  [data-small] .hive-admin .side .badge, .hive-admin[data-small] .side .badge { position: absolute; top: 2px; right: 4px; min-width: 18px; height: 18px; padding: 0 4px; font-size: 11px; }
+  [data-small] .hive-admin .fold .icon, .hive-admin[data-small] .fold .icon { rotate: 180deg; }
+  /* Without JavaScript nothing can remember it. */
+  html:not([data-js]) .hive-admin .fold { display: none; }
+}
+@media (max-width: 899px) {
+  .hive-admin .menu-button { display: flex !important; }
+  .hive-admin .side { position: fixed; top: 48px; left: 0; width: min(300px, 86vw); display: none; }
+  .hive-admin .side:popover-open { display: flex; }
+  .hive-admin .side::backdrop { background: rgb(22 48 43 / .45); }
+  .hive-admin .side .fold, .hive-admin .side a[aria-current]::after { display: none; }
+  .hive-admin .page { padding: 20px 16px 56px; }
+}
+/* Fingers need room, and under 16px a phone zooms in on a field. */
+@media (pointer: coarse), (max-width: 899px) {
+  .hive-admin :is(button:not(.switch), .button, .side a) { min-height: 44px; }
+  .hive-admin :is(input:not([type=checkbox]), select, textarea) { min-height: 44px; font-size: 16px; }
+  .hive-admin .filter a { padding: 10px 12px; }
+  .hive-admin .check { min-height: 44px; }
+  .hive-admin :is(th a, td a, .pages a, .links a, .crumb a, .foot a) { display: inline-block; padding: 11px 0; margin-block: -6px; }
+  .hive-admin input[type=checkbox] { width: 22px; height: 22px; }
+  .hive-admin td { vertical-align: middle; }
+  .hive-admin .tick { padding-block: 10px; }
+  .hive-admin button.switch { position: relative; }
+  .hive-admin button.switch::after { content: ""; position: absolute; inset: -10px; }
+}
+/* Rows of 3, 2, 3, 2: on a phone, and wherever the rings have no room. */
+@media (max-width: 699px) {
+  .hive-admin .home > header { padding: 10px 16px; }
+  .hive-admin .home .who { display: none; }
+  .hive-admin .bar :is(.who, form button) span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .hive-admin .home main { justify-content: flex-start; padding-top: 16px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hive-admin *, .hive-admin ::before, .hive-admin ::after { animation: none !important; transition: none !important; }
+}

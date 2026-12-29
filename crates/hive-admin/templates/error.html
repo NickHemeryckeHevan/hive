@@ -1,7 +1,7 @@
-{% extends "base.html" %}
+{% extends "shell.html" %}
 {% block title %}{{ status }} · {{ panel }}{% endblock %}
 {% block main %}
-<h1>{{ message }}</h1>
+<div class="head"><h1>{{ message }}</h1></div>
 {% if detail %}<pre>{{ detail }}</pre>{% endif %}
 <p><a href="{{ base }}/">Back to {{ panel }}</a></p>
 {% endblock %}

@@ -43,7 +43,7 @@ fn sample_articles() -> MemoryTable<Article> {
     MemoryTable::new([
         article(
             1,
-            "Why bees dance",
+            "How leaves breathe",
             "published",
             true,
             Some("2026-11-02"),
@@ -51,13 +51,13 @@ fn sample_articles() -> MemoryTable<Article> {
         ),
         article(
             2,
-            "Building with wax",
+            "Building with light",
             "review",
             false,
             Some("2027-01-15"),
             Some(860),
         ),
-        article(3, "Winter in the hive", "draft", false, None, None),
+        article(3, "Winter in the forest", "draft", false, None, None),
     ])
 }
 

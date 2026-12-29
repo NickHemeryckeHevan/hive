@@ -1,0 +1,26 @@
+{% extends "shell.html" %}
+{% block title %}Find a person · {{ panel }}{% endblock %}
+{% block main %}
+<p class="crumb"><a href="{{ store_url }}">Plugins</a></p>
+<div class="head"><h1>Find a person</h1></div>
+{% if problem %}<p class="problem" role="alert">{{ problem }}</p>{% endif %}
+<p>See, download or erase what plugins keep about someone. Your own lists are not part of this.</p>
+<form method="post" class="tools"><div class="search"><input type="email" name="email" value="{{ email or '' }}" aria-label="Email address" placeholder="Email address" required><button>Find</button></div></form>
+{% if result %}
+{% if result.failed %}<p class="problem" role="alert">No answer from: {{ result.failed | join(", ") }}. There can be more than is shown here.</p>{% endif %}
+{% for one in result.found %}
+<div class="card">
+  <h2>{{ one.plugin }}: {{ one.what }}</h2>
+  <dl class="facts">{% for line in one.lines %}<dt>{{ line[0] }}</dt><dd>{{ line[1] }}</dd>{% endfor %}</dl>
+</div>
+{% else %}<p class="empty">Nothing found. Asked: {{ result.asked | join(", ") }}.</p>
+{% endfor %}
+{% if result.found %}
+<form method="post" class="card">
+  <input type="hidden" name="email" value="{{ result.email }}">
+  <label class="check"><input type="checkbox" name="_erase" value="true" required> Erase all of this. It can't be undone.</label>
+  <div class="actions"><button class="danger">Erase</button> <a class="button" href="{{ result.export_url }}" download="person.json">Download</a></div>
+</form>
+{% endif %}
+{% endif %}
+{% endblock %}

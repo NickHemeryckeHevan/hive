@@ -1,0 +1,22 @@
+{
+  "name": "hive-admin",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "The fronts of the Hive admin panel. `hive admin front --write` copies one into a project.",
+  "scripts": {
+    "cells": "node core/cells.ts",
+    "test": "node core/cells.ts --check && node --test test/*.test.ts",
+    "test:browser": "node test/browser.mjs"
+  },
+  "devDependencies": {
+    "playwright-core": "^1.66.1"
+  },
+  "exports": {
+    "./core": "./core/index.ts",
+    "./react": "./react/index.tsx",
+    "./vue": "./vue/index.ts",
+    "./svelte": "./svelte/index.ts",
+    "./angular": "./angular/index.ts"
+  }
+}

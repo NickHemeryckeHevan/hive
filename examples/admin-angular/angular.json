@@ -1,0 +1,27 @@
+{
+  "$schema": "./node_modules/@angular/cli/lib/config/schema.json",
+  "version": 1,
+  "cli": { "analytics": false },
+  "projects": {
+    "admin": {
+      "projectType": "application",
+      "root": "",
+      "sourceRoot": "src",
+      "architect": {
+        "build": {
+          "builder": "@angular/build:application",
+          "options": {
+            "browser": "src/admin.ts",
+            "index": "src/index.html",
+            "outputPath": "dist",
+            "deployUrl": "/admin/",
+            "outputHashing": "all",
+            "optimization": { "scripts": true, "styles": { "minify": true, "inlineCritical": false }, "fonts": false },
+            "styles": ["src/hive-admin/core/admin.css", "src/hive-admin/core/cells.css"],
+            "tsConfig": "tsconfig.json"
+          }
+        }
+      }
+    }
+  }
+}

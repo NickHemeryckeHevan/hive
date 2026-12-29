@@ -6,18 +6,35 @@ license.workspace = true
 repository.workspace = true
 description = "Opt-in admin panel for Hive, in the spirit of Django's"
 
+[features]
+# The plugin that sends events to an address of your choice.
+webhook = [
+    "dep:bytes", "dep:http-body-util", "dep:hyper", "dep:hyper-util", "dep:rustls",
+    "dep:rustls-native-certs", "dep:tokio-rustls",
+]
+
 [dependencies]
+bytes = { workspace = true, optional = true }
 hive-core.workspace = true
 hive-session.workspace = true
+hive-static.workspace = true
 hmac.workspace = true
+http-body-util = { workspace = true, optional = true }
+hyper = { workspace = true, features = ["client"], optional = true }
+hyper-util = { workspace = true, optional = true }
 minijinja.workspace = true
+percent-encoding.workspace = true
+rustls = { workspace = true, optional = true }
+rustls-native-certs = { workspace = true, optional = true }
 serde.workspace = true
 serde_json.workspace = true
 serde_urlencoded.workspace = true
 sha2.workspace = true
 tokio.workspace = true
+tokio-rustls = { workspace = true, optional = true }
 tracing.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
-hive = { workspace = true, features = ["admin"] }
+hive = { workspace = true, features = ["admin", "admin-webhook"] }
+rcgen = { version = "0.14", default-features = false, features = ["ring", "crypto"] }

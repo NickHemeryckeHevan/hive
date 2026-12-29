@@ -11,6 +11,7 @@ use http::{HeaderValue, Method, header};
 use crate::app::{App, Component};
 use crate::error::abort;
 use crate::request::HookContext;
+use crate::response::Response;
 
 /// Headers that make browsers stricter: no guessing of file types, no showing this site inside
 /// another one, no full addresses to other sites. A header your handler sets itself is kept.
@@ -91,9 +92,67 @@ impl Component for SecurityHeaders {
                         .entry(name)
                         .or_insert_with(|| value.clone());
                 }
-                Ok(resp)
+                let mut inner = resp.into_inner();
+                if let Some(CspHosts(hosts)) = inner.extensions_mut().remove() {
+                    widen_csp(inner.headers_mut(), &hosts);
+                }
+                Ok(Response::from_inner(inner))
             }
         })
+    }
+}
+
+/// On a response: hosts that [`SecurityHeaders`] adds to its policy, just for this page.
+#[doc(hidden)]
+#[derive(Clone)]
+pub struct CspHosts(pub Vec<String>);
+
+/// Let the policy in these headers, if there is one, also load from `hosts`
+/// (`https://widget.example.com`).
+#[doc(hidden)]
+pub fn widen_csp(headers: &mut http::HeaderMap, hosts: &[String]) {
+    const NEEDED: [&str; 6] = [
+        "script-src",
+        "connect-src",
+        "img-src",
+        "frame-src",
+        "style-src",
+        "font-src",
+    ];
+    let old = headers.get(header::CONTENT_SECURITY_POLICY);
+    let Some(old) = old.and_then(|v| v.to_str().ok()) else {
+        return;
+    };
+    let mut parts: Vec<(String, Vec<String>)> = old
+        .split(';')
+        .filter_map(|part| {
+            let mut words = part.split_whitespace().map(str::to_string);
+            Some((words.next()?.to_ascii_lowercase(), words.collect()))
+        })
+        .collect();
+    let default = parts.iter().find(|(name, _)| name == "default-src");
+    let default = default.map(|(_, from)| from.clone());
+    for name in NEEDED {
+        // Without its own rule it follows `default-src`; without that everything is allowed.
+        if !parts.iter().any(|(n, _)| n == name) {
+            match &default {
+                Some(from) => parts.push((name.to_string(), from.clone())),
+                None => continue,
+            }
+        }
+        // `script-src-elem` goes before `script-src`.
+        let exact = format!("{name}-elem");
+        for (_, from) in parts.iter_mut().filter(|(n, _)| n == name || *n == exact) {
+            from.retain(|source| source != "'none'");
+            from.extend(hosts.iter().cloned());
+        }
+    }
+    let new: Vec<String> = parts
+        .iter()
+        .map(|(name, from)| format!("{name} {}", from.join(" ")).trim().to_string())
+        .collect();
+    if let Ok(new) = HeaderValue::from_str(&new.join("; ")) {
+        headers.insert(header::CONTENT_SECURITY_POLICY, new);
     }
 }
 
@@ -274,6 +333,43 @@ impl Counter {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn more_hosts_in_a_policy() {
+        let widen = |policy: &'static str| {
+            let mut headers = http::HeaderMap::new();
+            headers.insert("content-security-policy", HeaderValue::from_static(policy));
+            widen_csp(&mut headers, &["https://a.example".to_string()]);
+            headers["content-security-policy"]
+                .to_str()
+                .unwrap()
+                .to_string()
+        };
+        let new = widen("default-src 'self'; img-src * ; frame-src 'none'; base-uri 'none'");
+        assert!(
+            new.starts_with("default-src 'self'; img-src * https://a.example;"),
+            "{new}"
+        );
+        assert!(
+            new.contains("; frame-src https://a.example; base-uri 'none';"),
+            "{new}"
+        );
+        assert!(
+            new.contains("; script-src 'self' https://a.example"),
+            "{new}"
+        );
+        assert_eq!(
+            widen("base-uri 'none'"),
+            "base-uri 'none'",
+            "it was open already"
+        );
+        let new = widen("script-src 'self'; script-src-elem 'self'; upgrade-insecure-requests");
+        assert!(
+            new.contains("script-src-elem 'self' https://a.example"),
+            "{new}"
+        );
+        assert!(new.ends_with("upgrade-insecure-requests"), "{new}");
+    }
 
     #[test]
     fn turns_come_back() {

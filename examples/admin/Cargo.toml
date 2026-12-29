@@ -1,0 +1,12 @@
+[package]
+name = "hive-admin-demo"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "The admin panel of Hive in all its fronts, on the same made-up data"
+
+[dependencies]
+hive = { workspace = true, features = ["admin-webhook"] }
+serde.workspace = true
+tokio.workspace = true

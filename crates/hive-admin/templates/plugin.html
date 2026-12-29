@@ -1,0 +1,45 @@
+{% extends "shell.html" %}
+{% from "fields.html" import field %}
+{% block title %}{{ plugin.name }} · {{ panel }}{% endblock %}
+{% block main %}
+<p class="crumb"><a href="{{ store_url }}">Plugins</a></p>
+{% if plugin.problem %}<p class="problem" role="alert">{{ plugin.problem }}</p>{% endif %}
+<div class="card plugin{% if plugin.on %} is-on{% endif %}">
+  <div class="plugin-head">
+    <span class="chip">{{ icon(plugin.icon) }}</span>
+    <h1 id="p-{{ plugin.key }}">{{ plugin.name }}</h1>
+    <form method="post"><button class="switch" role="switch" name="_on" value="{{ 'false' if plugin.on else 'true' }}" aria-checked="{{ 'true' if plugin.on else 'false' }}" aria-labelledby="p-{{ plugin.key }}"></button></form>
+  </div>
+  <p>{{ plugin.about }}</p>
+  {% if plugin.needs %}<ul class="needs">{% for need in plugin.needs %}<li>{{ need }}</li>{% endfor %}</ul>{% endif %}
+  {% if plugin.missing %}<p class="note{% if plugin.on %} bad{% endif %}">{{ plugin.missing }}</p>{% endif %}
+  {% if plugin.warning %}<p class="note bad">{{ plugin.warning }}</p>{% endif %}
+  {% if plugin.screen_url or plugin.can_try %}<div class="links">{% if plugin.screen_url %}<a href="{{ plugin.screen_url }}">Open</a>{% endif %}{% if plugin.can_try %}<form method="post"><button name="_try" value="1">Try it</button></form>{% endif %}</div>{% endif %}
+</div>
+{% if plugin.inputs %}
+<form method="post" class="card" novalidate>
+{% for i in plugin.inputs %}{{ field(i) }}{% endfor %}
+  <div class="actions"><button class="main">Save</button></div>
+</form>
+{% endif %}
+{% if plugin.jobs %}
+<h2 class="group">Work in the background</h2>
+{% for job in plugin.jobs %}
+<div class="card row">
+  <div><b>{{ job.label }}</b>, {{ job.every }}
+  <p class="note{% if not job.ok %} bad{% endif %}">{% if job.running %}Running now.{% elif job.last %}{{ job.last }}: {{ job.said or "done" }}{% else %}Not run yet since the server started.{% endif %}</p></div>
+  <form method="post"><button name="_run" value="{{ job.key }}">Run now</button></form>
+</div>
+{% endfor %}
+{% endif %}
+{% if plugin.versions %}
+<h2 class="group">Earlier settings</h2>
+{% for version in plugin.versions %}
+<div class="card row">
+  <div>Until {{ version.when }}, changed by {{ version.who }}
+  <p class="note">Differs in: {{ version.changes }}</p></div>
+  <form method="post"><button name="_put_back" value="{{ version.id }}">Put back</button></form>
+</div>
+{% endfor %}
+{% endif %}
+{% endblock %}

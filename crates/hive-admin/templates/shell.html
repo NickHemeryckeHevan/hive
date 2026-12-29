@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% block body %}
+{% if who %}
+<header class="bar">
+  <button class="menu-button" type="button" popovertarget="hive-admin-menu" aria-label="Menu">{{ icon("menu") }}</button>
+  <a class="home-link" href="{{ base }}/" aria-label="{{ panel }}, home"><span class="mark"></span><b>{{ panel }}</b></a>
+  <a class="who" href="{{ base }}/_account">{{ icon("person") }}<span>{{ who.name }}</span></a>
+  {% if can_log_out %}<form method="post" action="{{ base }}/logout"><button>{{ icon("leave") }}<span>Log out</span></button></form>{% endif %}
+</header>
+<div class="shell">
+<nav class="side" id="hive-admin-menu" popover aria-label="Panel">
+  <ul>
+    {% for item in menu %}<li{% if item.first %} class="first"{% endif %}><a href="{{ item.url }}" title="{{ item.label }}"{% if item.active %} aria-current="page"{% endif %}>{{ icon("plug" if item.kind == "store" else item.icon) }}<span class="text">{{ item.label }}</span>{% if item.waiting %}<b class="badge">{{ item.waiting if item.waiting < 100 else "99+" }}<span class="sr"> waiting</span></b>{% endif %}</a></li>
+    {% endfor %}
+  </ul>
+  <button class="fold" type="button" aria-expanded="true">{{ icon("fold") }}<span class="text">Fold menu</span></button>
+</nav>
+{% endif %}
+<main class="{{ 'page' if who else 'login' }}">
+{% if notice %}<p class="notice" role="status">{{ notice }}</p>{% endif %}
+{% block main %}{% endblock %}
+</main>
+{% if who %}</div>{% endif %}
+{% endblock %}

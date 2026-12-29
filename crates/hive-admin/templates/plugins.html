@@ -1,0 +1,33 @@
+{% extends "shell.html" %}
+{% block title %}Plugins · {{ panel }}{% endblock %}
+{% block main %}
+<div class="head"><h1>Plugins</h1>{% if person_url %}<a class="button" href="{{ person_url }}">Find a person</a>{% endif %}</div>
+{% for group in groups %}
+<h2 class="group">{{ group.name }}</h2>
+<ul class="plugins">
+{% for plugin in group.plugins %}
+  <li class="card plugin{% if plugin.on %} is-on{% endif %}">
+    <div class="plugin-head">
+      <span class="chip">{{ icon(plugin.icon) }}</span>
+      <h2 id="p-{{ plugin.key }}">{{ plugin.name }}</h2>
+      <form method="post" action="{{ plugin.url }}"><input type="hidden" name="_from" value="store"><button class="switch" role="switch" name="_on" value="{{ 'false' if plugin.on else 'true' }}" aria-checked="{{ 'true' if plugin.on else 'false' }}" aria-labelledby="p-{{ plugin.key }}"></button></form>
+    </div>
+    <p>{{ plugin.about }}</p>
+    {% if plugin.needs %}<ul class="needs">{% for need in plugin.needs %}<li>{{ need }}</li>{% endfor %}</ul>{% endif %}
+    {% if plugin.missing %}<p class="note{% if plugin.on %} bad{% endif %}">{{ plugin.missing }}</p>{% endif %}
+    {% if plugin.warning %}<p class="note bad">{{ plugin.warning }}</p>{% endif %}
+    <div class="links"><a href="{{ plugin.url }}">{{ "Settings" if plugin.inputs else "More" }}</a>{% if plugin.screen_url %}<a href="{{ plugin.screen_url }}">Open</a>{% endif %}</div>
+  </li>
+{% endfor %}
+</ul>
+{% else %}
+<p class="empty">There are no plugins in this app yet. Add one in the code: <code>Admin::new().plugin(Redirects::new())</code></p>
+{% endfor %}
+{% if log %}
+<h2 class="group">Last changes</h2>
+<div class="table"><table>
+  <thead><tr><th>When</th><th>Who</th><th>What</th></tr></thead>
+  <tbody>{% for line in log %}<tr><td>{{ line.when }}</td><td>{{ line.who }}</td><td>{{ line.what }}</td></tr>{% endfor %}</tbody>
+</table></div>
+{% endif %}
+{% endblock %}

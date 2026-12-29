@@ -1,0 +1,35 @@
+{# One field of a form. The other fronts draw the same thing. #}
+{% macro field(i) %}
+{% set id = "f-" ~ i.name %}
+{% set more %}{% if i.error %} aria-invalid="true"{% endif %}{% if i.error or i.help %} aria-describedby="{{ id }}-note"{% endif %}{% endset %}
+  <div class="field{% if i.error %} wrong{% endif %}">
+  {% if not i.editable %}
+    <span class="label">{{ i.label }}</span>
+    <div class="fixed">{{ ("Yes" if i.value == "true" else "No") if i.kind == "bool" else (i.value or "–") }}</div>
+  {% elif i.kind == "bool" %}
+    <label class="check"><input type="checkbox" name="{{ i.name }}" value="true"{% if i.value == "true" %} checked{% endif %}{{ more }}> {{ i.label }}</label>
+  {% else %}
+    <label for="{{ id }}">{{ i.label }}{% if i.optional %}<small>optional</small>{% endif %}</label>
+    {% if i.kind == "long" or i.kind == "json" %}
+    <textarea id="{{ id }}" name="{{ i.name }}" rows="{{ 8 if i.kind == 'long' else 5 }}"{% if i.kind == "json" %} class="code" spellcheck="false"{% endif %}{{ more }}>
+{{ i.value }}</textarea>
+    {% elif i.kind == "choice" or i.kind == "maybe" %}
+    <select id="{{ id }}" name="{{ i.name }}"{{ more }}>
+      {% if i.optional or (i.kind == "choice" and i.value not in i.choices) %}<option value="">–</option>{% endif %}
+      {% if i.kind == "maybe" %}
+      <option value="true"{% if i.value == "true" %} selected{% endif %}>Yes</option>
+      <option value="false"{% if i.value == "false" %} selected{% endif %}>No</option>
+      {% endif %}
+      {% for c in i.choices %}<option{% if c == i.value %} selected{% endif %}>{{ c }}</option>{% endfor %}
+    </select>
+    {% elif i.kind == "secret" %}<input id="{{ id }}" type="password" name="{{ i.name }}" autocomplete="new-password"{% if i.is_set %} placeholder="Is set; leave empty to keep it"{% endif %}{{ more }}>
+    {% if i.is_set and i.optional %}<label class="check"><input type="checkbox" name="_clear:{{ i.name }}" value="true"> Remove the saved one</label>{% endif %}
+    {% elif i.kind == "date" %}<input id="{{ id }}" type="date" name="{{ i.name }}" value="{{ i.value }}"{{ more }}>
+    {% elif i.kind == "datetime" %}<input id="{{ id }}" type="datetime-local" step="1" name="{{ i.name }}" value="{{ i.value }}"{{ more }}>
+    {% else %}<input id="{{ id }}" name="{{ i.name }}" value="{{ i.value }}"{% if i.kind == "number" %} inputmode="decimal" class="short"{% endif %}{{ more }}>
+    {% endif %}
+  {% endif %}
+  {% if i.error %}<p class="note bad" id="{{ id }}-note">{{ i.error }}</p>
+  {% elif i.help %}<p class="note" id="{{ id }}-note">{{ i.help }}</p>{% endif %}
+  </div>
+{% endmacro %}

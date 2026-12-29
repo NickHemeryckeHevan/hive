@@ -1,4 +1,4 @@
-{% extends "base.html" %}
+{% extends "shell.html" %}
 {% block title %}{{ model.plural }} · {{ panel }}{% endblock %}
 {% block main %}
 <div class="head">
@@ -21,7 +21,7 @@
 <form action="{{ list_url }}delete">
 <div class="table"><table>
   <thead><tr>
-    {% if not model.readonly %}<th class="tick"><span class="sr">Select</span></th>{% endif %}
+    {% if not model.readonly %}<th class="tick"><input type="checkbox" data-tick-all hidden aria-label="Select all"></th>{% endif %}
     {% for c in columns %}<th{% if c.number %} class="number"{% endif %}{% if c.sorted %} aria-sort="{{ c.sorted }}"{% endif %}><a href="{{ c.url }}">{{ c.label }}{% if c.sorted == "ascending" %} ↑{% elif c.sorted %} ↓{% endif %}</a></th>{% endfor %}
   </tr></thead>
   <tbody>
