@@ -492,8 +492,20 @@ impl Shop {
             return Err(invalid("once", "This must be 16 to 64 letters and digits."));
         }
         if let Some(order) = self.by("once", &new.once).await? {
-            return placed(&order);
+            return self.placed(order).await;
         }
+        let once = new.once.clone();
+        match self.make(settings, new).await {
+            Ok(order) => self.placed(order).await,
+            // The other of two clicks was just ahead, and took the last one for example.
+            Err(problem) => match self.by("once", &once).await? {
+                Some(order) if order.status != "cancelled" => self.placed(order).await,
+                _ => Err(problem),
+            },
+        }
+    }
+
+    async fn make(&self, settings: &Settings, new: NewOrder) -> Result<OrderRow, HttpError> {
         if settings.is_on("paused") {
             return Err(invalid("paused", settings.get("paused-text")));
         }
@@ -520,15 +532,7 @@ impl Shop {
             check(new.clone()).await?;
         }
 
-        let order = match self.keep(settings, &new, &quote).await {
-            Err(Some(problem)) => return Err(problem),
-            Err(None) => {
-                // The same order came in twice at the same moment.
-                let first = self.by("once", &new.once).await?;
-                return placed(&first.or_404()?);
-            }
-            Ok(order) => order,
-        };
+        let order = self.keep(settings, &new, &quote).await?;
         let start = match method {
             Some(method) if !free => self.start(settings, method, &order).await,
             _ => Ok(Start::Later),
@@ -552,7 +556,25 @@ impl Shop {
         self.db().await?.run(sql, values).await?;
         let order = self.by_id(order.id).await?.or_404()?;
         admin().event("order.created", &order.for_events());
-        placed(&order)
+        Ok(order)
+    }
+
+    /// What the visitor hears about an order that is there. If it was the first of two clicks,
+    /// that one may still be asking the payment service.
+    async fn placed(&self, mut order: OrderRow) -> Result<Value, HttpError> {
+        for _ in 0..100 {
+            let details = order.details();
+            if order.status != "unpaid" || details != json!({}) {
+                let go = details.get("go").filter(|_| order.status == "unpaid");
+                return Ok(json!({ "token": order.token, "number": order.id, "go": go }));
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+            order = self.by_id(order.id).await?.or_404()?;
+        }
+        Err(abort(
+            503,
+            "This order is being made. Try again in a moment.",
+        ))
     }
 
     /// Whether everything is filled in.
@@ -582,14 +604,13 @@ impl Shop {
         problems.into_result()
     }
 
-    /// Save the order, and take what was ordered out of the stock: both or neither. `Err(None)`:
-    /// this order is there already.
+    /// Save the order, and take what was ordered out of the stock: both or neither.
     async fn keep(
         &self,
         settings: &Settings,
         new: &NewOrder,
         quote: &Quote,
-    ) -> Result<OrderRow, Option<HttpError>> {
+    ) -> Result<OrderRow, HttpError> {
         #[derive(Serialize)]
         struct Row<'a> {
             token: String,
@@ -643,27 +664,24 @@ impl Shop {
             remark: "",
         };
         let db = self.db().await?;
-        let tx = db.begin().await.map_err(|e| Some(e.into()))?;
-        let made = tx.insert("shop_orders", &row).await;
-        let order: OrderRow = made.map_err(|e| (!e.is_duplicate()).then(|| e.into()))?;
+        let tx = db.begin().await?;
+        let order: OrderRow = tx.insert("shop_orders", &row).await?;
         for (id, count) in &quote.counts {
             let sql = "UPDATE shop_products SET stock = stock - $1 WHERE id = $2 AND stock >= $1";
-            let took = tx.run(sql, params![*count, *id]).await;
-            if took.map_err(|e| Some(e.into()))? == 0 {
+            if tx.run(sql, params![*count, *id]).await? == 0 {
                 let line = quote.lines.iter().find(|line| line.product == *id);
                 let name = line.map(|line| line.name.as_str()).unwrap_or_default();
-                return Err(Some(sold_out(*id, name, 0)));
+                return Err(sold_out(*id, name, 0));
             }
         }
         if !quote.code.is_empty() {
             let sql = "UPDATE shop_codes SET used = used + 1 \
                        WHERE code = $1 AND (most IS NULL OR used < most)";
-            let used = tx.run(sql, params![&quote.code]).await;
-            if used.map_err(|e| Some(e.into()))? == 0 {
-                return Err(Some(invalid("code", "This code can't be used any more.")));
+            if tx.run(sql, params![&quote.code]).await? == 0 {
+                return Err(invalid("code", "This code can't be used any more."));
             }
         }
-        tx.commit().await.map_err(|e| Some(e.into()))?;
+        tx.commit().await?;
         Ok(order)
     }
 
@@ -888,19 +906,6 @@ async fn move_stock(tx: &Tx, order: &OrderRow, way: i64) -> Result<(), HttpError
         tx.run(sql, params![way, &order.code]).await?;
     }
     Ok(())
-}
-
-fn placed(order: &OrderRow) -> Result<Value, HttpError> {
-    let details = order.details();
-    if order.status == "unpaid" && details == json!({}) {
-        // The first of two clicks is still asking the payment service.
-        return Err(abort(
-            503,
-            "This order is being made. Try again in a moment.",
-        ));
-    }
-    let go = details.get("go").filter(|_| order.status == "unpaid");
-    Ok(json!({ "token": order.token, "number": order.id, "go": go }))
 }
 
 fn sold_out(id: i64, name: &str, left: i64) -> HttpError {

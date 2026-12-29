@@ -9,7 +9,7 @@ defineProps<{ list: List }>()
 <template>
   <div class="head">
     <h1>{{ list.model.plural }}</h1>
-    <a v-if="!list.model.readonly" class="button main" :href="`${list.list_url}add`">Add {{ list.model.name.toLowerCase() }}</a>
+    <a v-if="list.model.can_add" class="button main" :href="`${list.list_url}add`">Add {{ list.model.name.toLowerCase() }}</a>
   </div>
   <div class="tools">
     <form class="search" role="search" :action="list.list_url">

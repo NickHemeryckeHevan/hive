@@ -48,6 +48,8 @@ pub fn expand(input: DeriveInput) -> syn::Result<TokenStream> {
                 plural = Some(meta.value()?.parse::<LitStr>()?.value());
             } else if meta.path.is_ident("readonly") {
                 readonly = true;
+            } else if meta.path.is_ident("no_add") {
+                look.extend(quote!(.no_add()));
             } else if meta.path.is_ident("icon") {
                 let icon = meta.value()?.parse::<LitStr>()?;
                 look.extend(quote!(.icon(#icon)));
@@ -64,7 +66,7 @@ pub fn expand(input: DeriveInput) -> syn::Result<TokenStream> {
                 waiting = Some(field);
             } else {
                 return Err(meta.error(
-                    "expected `name`, `plural`, `readonly`, `icon`, `group` or \
+                    "expected `name`, `plural`, `readonly`, `no_add`, `icon`, `group` or \
                      `waiting(\"field\", \"value\")`",
                 ));
             }

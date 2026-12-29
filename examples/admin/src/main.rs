@@ -49,7 +49,7 @@ struct Customer {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, AdminModel)]
-#[admin(group = "People", waiting("answered", "false"))]
+#[admin(group = "People", no_add, waiting("answered", "false"))]
 struct Message {
     id: i64,
     #[admin(title)]

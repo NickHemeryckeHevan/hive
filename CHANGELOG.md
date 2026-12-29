@@ -19,6 +19,7 @@
 - **Hexashop** (feature `shop`): a small shop as a plugin, with products, stock, orders, VAT, discount codes and
   payments by Mollie, Stripe, bank transfer or at the counter, on SQLite or Postgres. `web/hexashop.ts` is the
   cart for any frontend.
+- `#[admin(no_add)]`: people can change and delete items in the panel, but not add one.
 - The pages of the panel have a stricter `Content-Security-Policy`.
 
 ## 0.1.0 (2026-12-29)

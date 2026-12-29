@@ -338,7 +338,7 @@ App::new()
   own login page. Everyone who gets in can change everything in the panel.
 - **Field options**: `#[admin(id)]`, `id, manual`, `title`, `label = "…"`, `help = "…"`, `long`,
   `optional`, `readonly`, `hidden`, `date`, `datetime`, `choices("a", "b")`. On the struct: `name`,
-  `plural`, `readonly`.
+  `plural`, `readonly`, and `no_add` when items only come from somewhere else.
 - **The first screen** has a cell for every model. On the struct: `icon = "cart"`, `group = "Shop"`,
   and `waiting("status", "new")` for a badge that counts those items (write `AdminStore::waiting` to
   let the database count). A page of your own gets a cell with

@@ -10,7 +10,7 @@
 
 <div class="head">
   <h1>{model.plural}</h1>
-  {#if !model.readonly}<a class="button main" href="{list.list_url}add">Add {model.name.toLowerCase()}</a>{/if}
+  {#if model.can_add}<a class="button main" href="{list.list_url}add">Add {model.name.toLowerCase()}</a>{/if}
 </div>
 <div class="tools">
   <form class="search" role="search" action={list.list_url}>

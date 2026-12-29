@@ -245,7 +245,7 @@ impl Plugin for ShopPlugin {
         let mut routes = vec![
             Route::get("catalog").per_minute(120),
             Route::post("quote").per_minute(240),
-            Route::post("checkout").per_minute(12),
+            Route::post("checkout").per_minute(20),
             Route::get("order").per_minute(60),
         ];
         let services = self.0.methods.iter().filter(|m| m.sends_to().is_some());

@@ -23,6 +23,7 @@ pub struct Look {
     pub(crate) icon: Option<String>,
     pub(crate) group: Option<String>,
     pub(crate) waiting: Option<(String, String)>,
+    pub(crate) no_add: bool,
 }
 
 impl Look {
@@ -41,6 +42,13 @@ impl Look {
     /// Items with this value in this field wait for someone; the cell shows how many.
     pub fn waiting(mut self, field: impl Into<String>, value: impl Into<String>) -> Self {
         self.waiting = Some((field.into(), value.into()));
+        self
+    }
+
+    /// Items come from somewhere else, such as orders from the site: people can change and delete
+    /// them here, but not add one.
+    pub fn no_add(mut self) -> Self {
+        self.no_add = true;
         self
     }
 }

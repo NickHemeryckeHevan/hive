@@ -3,7 +3,7 @@
 {% block main %}
 <div class="head">
   <h1>{{ model.plural }}</h1>
-  {% if not model.readonly %}<a class="button main" href="{{ list_url }}add">Add {{ model.name|lower }}</a>{% endif %}
+  {% if model.can_add %}<a class="button main" href="{{ list_url }}add">Add {{ model.name|lower }}</a>{% endif %}
 </div>
 <div class="tools">
   <form class="search" role="search">

@@ -74,6 +74,7 @@ pub(crate) struct Code {
     name = "Order",
     icon = "cart",
     group = "Shop",
+    no_add,
     waiting("status", "new")
 )]
 #[serde(default)]

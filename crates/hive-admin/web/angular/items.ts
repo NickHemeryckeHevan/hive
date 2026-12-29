@@ -9,7 +9,7 @@ import type { List } from '../core'
     @let model = l.model;
     <div class="head">
       <h1>{{ model.plural }}</h1>
-      @if (!model.readonly) { <a class="button main" [href]="l.list_url + 'add'">Add {{ model.name.toLowerCase() }}</a> }
+      @if (model.can_add) { <a class="button main" [href]="l.list_url + 'add'">Add {{ model.name.toLowerCase() }}</a> }
     </div>
     <div class="tools">
       <form class="search" role="search" [action]="l.list_url">

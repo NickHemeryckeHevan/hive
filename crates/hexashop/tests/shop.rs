@@ -376,7 +376,9 @@ async fn an_order_to_pay_later() {
             (&json!("done"), &json!(true))
         );
         let (status, _) = p.add("orders", json!({ "status": "new" })).await;
-        assert_eq!(status, 422);
+        assert_eq!(status, 403);
+        let list = p.c.get("/admin/api/models/orders/items").send().await;
+        assert_eq!(list.json::<Value>()["model"]["can_add"], false);
 
         // Someone asks to be forgotten; the amounts stay.
         let who = json!({ "email": "ada@example.com" });
@@ -540,6 +542,29 @@ async fn the_last_one_is_sold_once() {
         }
         assert_eq!(sold, 1);
         assert_eq!(p.stock(2).await, Some(1));
+    }
+}
+
+#[tokio::test]
+async fn clicking_twice_makes_one_order() {
+    for p in shops(json!({})).await {
+        // The first question makes the tables.
+        p.catalog().await;
+        for (n, method) in ["pickup", "mollie", "bank", "stripe"]
+            .into_iter()
+            .enumerate()
+        {
+            let sql = "UPDATE shop_products SET stock = 2 WHERE id = 2";
+            p.db.run(sql, params![]).await.unwrap();
+            let order = spades(2, method, &n.to_string());
+            let clicks = [(); 4].map(|()| p.buy(order.clone()));
+            let placed = futures(clicks).await;
+            assert!(placed.iter().all(|one| *one == placed[0]), "{placed:?}");
+            assert_eq!(p.stock(2).await, Some(0));
+        }
+        let sql = "SELECT COUNT(*) FROM shop_orders";
+        assert_eq!(p.db.value::<i64>(sql, params![]).await.unwrap(), 4);
+        assert_eq!(p.bank.calls(), 2);
     }
 }
 

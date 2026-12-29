@@ -24,7 +24,7 @@ export interface Cell {
 
 export interface Home { cells: Cell[]; waiting: number; rings: number; rows: number }
 
-export interface Model { slug: string; name: string; plural: string; readonly: boolean }
+export interface Model { slug: string; name: string; plural: string; readonly: boolean; can_add: boolean }
 
 export interface Link { label: string; url: string; active: boolean }
 

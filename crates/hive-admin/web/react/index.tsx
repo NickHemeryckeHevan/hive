@@ -163,7 +163,7 @@ function Items({ state, list }: { state: State; list: List }) {
   const { model, list_url } = list
   return <>
     <Head state={state}>
-      {!model.readonly && <a className="button main" href={`${list_url}add`}>Add {model.name.toLowerCase()}</a>}
+      {model.can_add && <a className="button main" href={`${list_url}add`}>Add {model.name.toLowerCase()}</a>}
     </Head>
     <div className="tools">
       <form className="search" role="search" action={list_url}>

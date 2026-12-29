@@ -422,6 +422,7 @@ fn models(panel: &Panel) -> Vec<Value> {
             "name": m.meta.name,
             "plural": m.meta.plural,
             "readonly": m.meta.readonly,
+            "can_add": m.view().can_add,
             "fields": fields,
         })
     };

@@ -67,6 +67,7 @@ pub(crate) struct ModelView {
     pub name: String,
     pub plural: String,
     pub readonly: bool,
+    pub can_add: bool,
 }
 
 #[derive(Serialize)]
@@ -618,6 +619,10 @@ impl Panel {
             return model.store.get(id).await?.or_404();
         }
         writable(model)?;
+        if model.look.no_add {
+            let text = format!("{} can't be added here.", model.meta.plural);
+            return Err(abort(403, text));
+        }
         let mut item = Item::new();
         if !model.meta.id().manual {
             item.insert(model.meta.id().key.clone(), empty_id(&model.meta));
@@ -1131,6 +1136,7 @@ impl Model {
             name: self.meta.name.clone(),
             plural: self.meta.plural.clone(),
             readonly: self.meta.readonly,
+            can_add: !self.meta.readonly && !self.look.no_add,
         }
     }
 }
