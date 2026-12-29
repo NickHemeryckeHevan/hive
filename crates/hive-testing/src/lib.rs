@@ -182,6 +182,8 @@ impl TestRequestBuilder {
         }
         let req = builder.body(self.body).expect("valid test request");
 
+        // The app's `on_start` work, such as making the tables; only the first time.
+        self.client.app.start().await.expect("the app starts");
         let resp = self.client.app.handle_http_request(req).await;
         let status = resp.status();
         let headers = resp.headers().clone();

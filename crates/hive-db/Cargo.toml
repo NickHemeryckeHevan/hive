@@ -1,0 +1,40 @@
+[package]
+name = "hive-db"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "SQLite and Postgres for Hive apps, with the same code: queries into structs, transactions, migrations"
+
+[features]
+default = []
+sqlite = ["dep:rusqlite"]
+postgres = [
+    "dep:tokio-postgres",
+    "dep:deadpool-postgres",
+    "dep:tokio-postgres-rustls",
+    "dep:rustls",
+    "dep:rustls-native-certs",
+    "dep:bytes",
+    "dep:chrono",
+]
+
+[dependencies]
+bytes = { workspace = true, optional = true }
+chrono = { workspace = true, optional = true }
+deadpool-postgres = { workspace = true, optional = true }
+hive-core.workspace = true
+rusqlite = { workspace = true, optional = true }
+rustls = { workspace = true, optional = true }
+rustls-native-certs = { workspace = true, optional = true }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tokio-postgres = { workspace = true, optional = true }
+tokio-postgres-rustls = { workspace = true, optional = true }
+tracing.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+hive = { workspace = true, features = ["sqlite", "postgres"] }

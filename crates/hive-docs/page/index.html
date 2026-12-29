@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{title}}</title>
+<link rel="stylesheet" href="docs.css">
+<script src="docs.js" defer></script>
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="./">{{title}}</a>
+  <label class="token">Authorization header <input id="token" placeholder="Bearer …" autocomplete="off" spellcheck="false"></label>
+  <nav>
+    <a href="client.ts" download="api.ts">TypeScript client</a>
+    <a href="openapi.json">OpenAPI</a>
+  </nav>
+</header>
+<div class="columns">
+  <aside>
+    <input id="find" type="search" placeholder="Find a route" aria-label="Find a route">
+    <nav id="list" aria-label="Routes"></nav>
+  </aside>
+  <main id="main"><p class="soft">Loading…</p></main>
+</div>
+</body>
+</html>

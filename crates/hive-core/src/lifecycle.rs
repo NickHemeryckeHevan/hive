@@ -9,15 +9,16 @@ use std::time::Instant;
 use futures_util::FutureExt;
 use http::{HeaderValue, Method, StatusCode, header};
 use http_body::Body as _;
-use tracing::{debug, error, info};
+use tracing::{Instrument, debug, error, info};
 
 use crate::app::{AppInner, BlueprintHooks, CompiledApp};
+use crate::background::panicked;
 use crate::context::{Cookies, G, TypeMap};
 use crate::error::HttpError;
 use crate::extract::BoxFuture;
 use crate::handler::ErasedHandler;
 use crate::hooks::ErrorHandlerFn;
-use crate::request::{HookContext, PeerAddr, Request, RequestParts, client_ip};
+use crate::request::{HookContext, PeerAddr, Request, RequestId, RequestParts, client_ip};
 use crate::response::{Body, IntoResponse, Response};
 use crate::router::MatchOutcome;
 
@@ -81,6 +82,17 @@ impl CompiledApp {
         {
             extensions.insert(upgrade); // for WebSockets
         }
+        let mut span = tracing::Span::none();
+        let mut request_id = None;
+        if app.log_requests {
+            let sent = (app.config.trusted_proxies() > 0)
+                .then(|| crate::health::sent_id(head.headers.get("x-request-id")))
+                .flatten();
+            let id = sent.unwrap_or_else(|| uuid::Uuid::new_v4().simple().to_string());
+            span = tracing::info_span!("request", %id);
+            request_id = HeaderValue::from_str(&id).ok();
+            extensions.insert(RequestId(id));
+        }
         let cookies = Cookies::from_headers(&head.headers);
         let parts = RequestParts {
             remote_addr: client_ip(peer, &head.headers, app.config.trusted_proxies()),
@@ -99,7 +111,7 @@ impl CompiledApp {
         let ctx = parts.to_hook_context();
 
         // Everything below runs with this request as `hive::request()`.
-        crate::current::scope(ctx.clone(), async move {
+        let work = crate::current::scope(ctx.clone(), async move {
             let mut teardown = Teardown::new(app, &ctx, &chain);
 
             let outcome = match run_before_hooks(app, &chain, &ctx).await {
@@ -132,6 +144,19 @@ impl CompiledApp {
             for cookie in cookies.outgoing_cookies() {
                 response.add_cookie(&cookie);
             }
+            for hook in &app.last_hooks {
+                let kept = response.status();
+                response = match caught(|| hook(ctx.clone(), response)).await {
+                    Ok(resp) => resp,
+                    Err(err) => {
+                        error!("{} {} ({kept}): {err}", ctx.method, ctx.path());
+                        err.into_response()
+                    }
+                };
+            }
+            if let Some(id) = request_id {
+                response.headers_mut().insert("x-request-id", id);
+            }
             if ctx.method == Method::HEAD {
                 response = without_body(response);
             }
@@ -139,15 +164,22 @@ impl CompiledApp {
             teardown.finish().await;
 
             let (status, took) = (response.status().as_u16(), started.elapsed());
-            if app.config.debug() {
+            let quiet = is_health_check(&ctx) && status < 400;
+            if (app.config.debug() || app.log_requests) && !quiet {
                 info!("{} {} {status} {took:.1?}", ctx.method, ctx.path());
             } else {
                 debug!("{} {} {status} {took:.1?}", ctx.method, ctx.path());
             }
             response
-        })
-        .await
+        });
+        work.instrument(span).await
     }
+}
+
+/// A load balancer asks every few seconds; that would drown everything else in the log.
+fn is_health_check(ctx: &HookContext) -> bool {
+    let name = ctx.endpoint.as_deref();
+    name == Some(crate::health::LIVE) || name == Some(crate::health::READY)
 }
 
 /// The hooks of each blueprint around this request, outer to inner.
@@ -164,7 +196,12 @@ async fn run_before_hooks(
     ctx: &HookContext,
 ) -> Result<Option<Response>, HttpError> {
     let of_blueprints = blueprint_hooks(app, chain).flat_map(|bp| &bp.before);
-    for hook in app.before_hooks.iter().chain(of_blueprints) {
+    for hook in app
+        .first_hooks
+        .iter()
+        .chain(&app.before_hooks)
+        .chain(of_blueprints)
+    {
         if let Some(resp) = caught(|| hook(ctx.clone())).await? {
             return Ok(Some(resp));
         }
@@ -241,14 +278,9 @@ async fn caught<T>(
     start: impl FnOnce() -> BoxFuture<'static, Result<T, HttpError>>,
 ) -> Result<T, HttpError> {
     let run = AssertUnwindSafe(async move { start().await });
-    run.catch_unwind().await.unwrap_or_else(|panic| {
-        let msg = panic
-            .downcast_ref::<&str>()
-            .map(|s| s.to_string())
-            .or_else(|| panic.downcast_ref::<String>().cloned())
-            .unwrap_or_else(|| "unknown reason".to_string());
-        Err(HttpError::internal(format!("panicked: {msg}")))
-    })
+    run.catch_unwind()
+        .await
+        .unwrap_or_else(|panic| Err(panicked(panic)))
 }
 
 /// Runs the `teardown_request` hooks. When the visitor disconnects the request is dropped

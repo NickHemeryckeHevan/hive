@@ -8,7 +8,7 @@ use serde::de::DeserializeOwned;
 
 use crate::context::{Config, Cookies, G, State};
 use crate::error::HttpError;
-use crate::request::{Request, RequestParts};
+use crate::request::{Request, RequestParts, parse_pairs};
 use crate::response::Json;
 use crate::router::UrlFor;
 
@@ -116,10 +116,8 @@ impl<T> Deref for Query<T> {
 impl<T: DeserializeOwned + Send + 'static> FromRequestParts for Query<T> {
     fn from_request_parts(parts: &mut RequestParts) -> BoxFuture<'_, Result<Self, HttpError>> {
         Box::pin(async move {
-            let qs = parts.query_string().unwrap_or("");
-            serde_urlencoded::from_str::<T>(qs)
-                .map(Query)
-                .map_err(|e| HttpError::bad_request(format!("invalid query string: {e}")))
+            let raw = parts.query_string().unwrap_or("");
+            parse_pairs(raw.as_bytes(), "query string").map(Query)
         })
     }
 }
@@ -301,9 +299,7 @@ impl<T: DeserializeOwned + Send + 'static> FromRequest for Form<T> {
                 Some(_) => return Err(HttpError::unsupported_media_type("expected form data")),
             }
             let bytes = req.into_bytes().await?;
-            serde_urlencoded::from_bytes::<T>(&bytes)
-                .map(Form)
-                .map_err(|e| HttpError::bad_request(format!("invalid form body: {e}")))
+            parse_pairs(&bytes, "form body").map(Form)
         })
     }
 }

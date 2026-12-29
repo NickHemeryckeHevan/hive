@@ -195,6 +195,7 @@ pub struct RouteInfo {
     pub methods: Vec<String>,
     pub rule: String,
     pub blueprint: Option<String>,
+    pub doc: crate::doc::RouteDoc,
 }
 
 /// Reverse URL lookup registry (powers `url_for`).
@@ -251,6 +252,7 @@ pub(crate) struct CompiledRoute {
     pub pattern: RoutePattern,
     pub handler: Arc<dyn ErasedHandler>,
     pub source: Option<TypeId>,
+    pub doc: crate::doc::RouteDoc,
 }
 
 pub(crate) enum MatchOutcome {
@@ -400,6 +402,7 @@ impl CompiledRouter {
                     methods: method_names(&route.methods),
                     rule: route.pattern.raw.clone(),
                     blueprint: route.blueprint.clone(),
+                    doc: route.doc.clone(),
                 },
                 route.pattern.clone(),
             );
@@ -520,6 +523,7 @@ mod tests {
                     pattern: RoutePattern::parse(rule).unwrap(),
                     handler: into_erased(|| async { "" }),
                     source: None,
+                    doc: Default::default(),
                 })
                 .collect(),
         )

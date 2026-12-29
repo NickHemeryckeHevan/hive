@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "Developer CLI for Hive projects (new, routes, run)"
+description = "Developer CLI for Hive projects (new, run, routes, types, openapi)"
 
 [[bin]]
 name = "hive"

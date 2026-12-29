@@ -14,7 +14,27 @@ use crate::response::{IntoResponse, Response};
 /// With the route macros, a handler declared `-> Reply` can end with (or `return`) anything
 /// that turns into a response: a string, `json!({...})`, `Html(...)`, `redirect(...)`,
 /// `(body, 201)`, … and use `?` on any error.
-pub type Reply = Result<Response, HttpError>;
+///
+/// `-> Reply<Json<Task>>` also says what comes out. The compiler then checks it, and the API docs
+/// and TypeScript types know it. You still end with just `Json(task)`.
+pub type Reply<T = Response> = Result<T, HttpError>;
+
+/// How a handler declared `-> Reply<T>` may end: with a `T`, or a `Result` of it.
+pub trait IntoTyped<T> {
+    fn into_typed(self) -> Result<T, HttpError>;
+}
+
+impl<T> IntoTyped<T> for T {
+    fn into_typed(self) -> Result<T, HttpError> {
+        Ok(self)
+    }
+}
+
+impl<T, E: Into<HttpError>> IntoTyped<T> for Result<T, E> {
+    fn into_typed(self) -> Result<T, HttpError> {
+        self.map_err(Into::into)
+    }
+}
 
 /// Trait for handler return types: either any [`IntoResponse`] or `Result<T, E>` where `E: Into<HttpError>`.
 ///
@@ -174,6 +194,8 @@ pub struct RouteSpec {
     /// Type of the handler function of a macro route, so self-registration skips routes
     /// that were also added by hand with `.route(handler)`.
     pub source: Option<std::any::TypeId>,
+    /// What the macro knows about the handler, for the API docs.
+    pub doc: crate::doc::RouteDoc,
 }
 
 /// `TypeId` of a value's type; the route macros use it to tie a handler function to its route.

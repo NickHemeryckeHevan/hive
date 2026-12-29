@@ -37,6 +37,9 @@ impl CompiledApp {
             print!("{}", self.format_routes_table());
             return Ok(());
         }
+        if let Ok(name) = std::env::var("HIVE_COMMAND") {
+            return self.answer_command(&name).await;
+        }
         let (host, port) = (std::env::var("HIVE_HOST"), std::env::var("HIVE_PORT"));
         if host.is_err() && port.is_err() {
             return self.serve(addr).await;
@@ -54,6 +57,21 @@ impl CompiledApp {
             Err(_) => default.map_or(5000, |addr| addr.port()),
         };
         self.serve((host.as_str(), port)).await
+    }
+
+    /// Run a command a component added ([`App::command`]) instead of serving. The answer goes to
+    /// the file in `HIVE_COMMAND_OUT`, as the app may print other things itself.
+    async fn answer_command(&self, name: &str) -> Result<(), HiveError> {
+        let command = self.inner().commands.get(name).ok_or_else(|| {
+            HiveError::Config(format!("this app has nothing that answers `{name}`"))
+        })?;
+        let answer = self.scope(command(self.clone())).await;
+        let answer = answer.map_err(|e| HiveError::Start(e.to_string()))?;
+        match std::env::var_os("HIVE_COMMAND_OUT") {
+            Some(file) => std::fs::write(file, answer)?,
+            None => println!("{answer}"),
+        }
+        Ok(())
     }
 
     /// Serve HTTP/1.1 and HTTP/2 on `addr` until Ctrl+C or SIGTERM. Running requests then get
@@ -81,6 +99,11 @@ impl CompiledApp {
         stop: impl Future<Output = ()>,
         stop_now: impl Future<Output = ()>,
     ) -> Result<(), HiveError> {
+        self.start().await?;
+        for hook in &self.inner().serve_hooks {
+            let started = self.scope(hook(self.clone())).await;
+            started.map_err(|e| HiveError::Start(e.to_string()))?;
+        }
         info!("Running on http://{}", listener.local_addr()?);
         if self.config().debug() {
             warn!("DEBUG is on: visitors can see error details. Never use it in production.");
@@ -152,11 +175,13 @@ impl CompiledApp {
             });
         }
 
+        // Ends live events and tells background work to finish.
+        self.inner().stop();
         drop(listener);
         let limit = Duration::from_secs(self.config().shutdown_timeout());
         info!("Stopping, waiting for running requests (at most {limit:?})");
         tokio::select! {
-            _ = connections.shutdown() => {}
+            _ = async { tokio::join!(connections.shutdown(), self.inner().tasks.wait()) } => {}
             _ = tokio::time::sleep(limit) => warn!("stopped with requests still running"),
             _ = stop_now => {}
         }
@@ -170,12 +195,16 @@ fn init_logging() {
     if !tracing::dispatcher::has_been_set() {
         let filter = tracing_subscriber::EnvFilter::try_from_default_env()
             .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info"));
-        let _ = tracing_subscriber::fmt()
+        let logs = tracing_subscriber::fmt()
             .with_env_filter(filter)
             .with_target(false)
-            .with_ansi(std::io::IsTerminal::is_terminal(&std::io::stderr()))
-            .with_writer(std::io::stderr)
-            .try_init();
+            .with_writer(std::io::stderr);
+        let _ = if std::env::var("HIVE_LOG_FORMAT").is_ok_and(|f| f == "json") {
+            logs.json().flatten_event(true).try_init()
+        } else {
+            logs.with_ansi(std::io::IsTerminal::is_terminal(&std::io::stderr()))
+                .try_init()
+        };
     }
 }
 

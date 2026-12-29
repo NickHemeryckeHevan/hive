@@ -1,41 +1,57 @@
 pub mod app;
 pub mod auto;
+pub mod background;
 pub mod blueprint;
 pub mod context;
+pub mod cors;
 pub mod csrf;
 pub mod current;
+pub mod doc;
 pub mod error;
+pub mod events;
 pub mod extract;
 pub mod handler;
+pub mod health;
 pub mod hooks;
 mod lifecycle;
+pub mod protect;
 pub mod request;
 pub mod response;
 pub mod router;
+pub mod schema;
 mod server;
 pub mod upload;
 
 pub use app::{App, AppInner, CompiledApp, Component};
-pub use auto::{AutoHook, AutoHookKind, AutoRoute};
+pub use auto::{AutoHook, AutoHookKind, AutoJob, AutoRoute, JobTime};
+pub use background::{Outcome, background, try_app};
 pub use blueprint::Blueprint;
 pub use context::{Config, Cookies, G, State, TypeMap};
+pub use cors::Cors;
 pub use csrf::{CsrfProtect, is_cross_origin};
 pub use current::{g, request, state, try_request, url_for};
-pub use error::{HiveError, HttpError, OrAbort, abort};
+pub use error::{HiveError, HttpError, OrAbort, abort, invalid};
+pub use events::{EventSender, Events, Live};
 pub use extract::{
     BoxFuture, Form, FromRequest, FromRequestParts, Headers, Path, PathParams, Query,
 };
 pub use handler::{
-    ErasedHandler, Handler, IntoHandlerResult, Reply, RouteSpec, into_erased, type_id_of,
+    ErasedHandler, Handler, IntoHandlerResult, IntoTyped, Reply, RouteSpec, into_erased, type_id_of,
 };
+pub use health::{Health, RequestLog};
 pub use hooks::{
     IntoAfterResult, IntoBeforeResult, after_hook_from_fn, before_hook_from_fn,
     error_handler_from_fn, teardown_hook_from_fn,
 };
+pub use http;
 pub use http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, Uri, header};
+pub use protect::{RateLimit, SecurityHeaders};
 pub use request::{HookContext, PeerAddr, Request, RequestInfo, RequestParts};
-pub use response::{Body, Html, IntoResponse, Json, Redirect, Response, jsonify, redirect};
+pub use response::{
+    Body, Created, Html, IntoResponse, Json, Redirect, Response, jsonify, redirect,
+};
 pub use router::{ConverterKind, EndpointRegistry, RouteInfo, RoutePattern, UrlFor};
+pub use schema::{Problems, Schema, Types};
 pub use upload::{Files, UploadedFile};
 
 // Used by the macros' expansions; not part of the public API.

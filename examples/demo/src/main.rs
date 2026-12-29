@@ -3,10 +3,12 @@ use std::path::PathBuf;
 use hive::prelude::*;
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Serialize, Deserialize)]
+/// Someone who uses the demo.
+#[derive(Debug, Serialize, Deserialize, Schema)]
 struct User {
     id: i64,
     name: String,
+    /// Address of this user in the API
     profile_url: String,
 }
 
@@ -64,8 +66,9 @@ struct LoginForm {
     username: String,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize, Schema)]
 struct EchoPayload {
+    #[check(not_blank, max_length = 500)]
     message: String,
 }
 
@@ -95,10 +98,11 @@ async fn tag_request() {
     g().set_str("request_tag", "hive-req");
 }
 
-// --- JSON API, mounted at /api/v1 by the `api` blueprint in `build_app` ---
+// --- JSON API, mounted at /api/v1 by the `api` blueprint in `build_app`. Try it at /docs/ ---
 
+/// One user.
 #[get("/users/<int:id>", blueprint = api)]
-async fn get_user(id: i64) -> Reply {
+async fn get_user(id: i64) -> Reply<Json<User>> {
     if id <= 0 {
         abort!(404, "User not found");
     }
@@ -109,9 +113,22 @@ async fn get_user(id: i64) -> Reply {
     })
 }
 
+/// Send back what came in.
 #[post("/echo", blueprint = api)]
-async fn echo(payload: Json<EchoPayload>) -> Reply {
-    (payload, 201)
+async fn echo(Json(payload): Json<EchoPayload>) -> Reply<Created<EchoPayload>> {
+    Created(payload)
+}
+
+/// The time, every second. `new EventSource("/api/v1/clock")` in the browser console.
+#[get("/clock", blueprint = api)]
+async fn clock() -> Events {
+    Events::new(|mut out| async move {
+        loop {
+            let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+            out.send(&since.map_or(0, |d| d.as_secs())).await?;
+            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+        }
+    })
 }
 
 #[after_request(blueprint = api)]
@@ -132,15 +149,20 @@ async fn echo_socket(mut ws: WebSocket) -> Reply {
     }
 }
 
-#[get("/health")]
-async fn health() -> Reply {
-    json!({ "status": "ok", "framework": "hive" })
-}
-
 fn build_app(config: Config) -> Result<CompiledApp, HiveError> {
     // Routes and hooks above register themselves; only the blueprint's prefix is set here.
     App::new()
         .config(config)
+        .with(RequestLog)
+        .with(Health::new())
+        .with(SecurityHeaders::new())
+        .with(Compression)
+        .with(
+            RateLimit::per_minute(10)
+                .path("/login")
+                .method(Method::POST),
+        )
+        .with(ApiDocs::new().title("Hive demo").only("/api"))
         .with(SessionConfig::default())
         .with(Templates::from_dir(resolve_asset_dir("templates")))
         .with(StaticFiles::new("/static", resolve_asset_dir("static")))
@@ -240,6 +262,14 @@ mod tests {
         echo_resp.assert_status(201);
         let echoed: EchoPayload = echo_resp.json();
         assert_eq!(echoed.message, "hello hive");
+
+        let blank = client.post("/api/v1/echo").json(&json!({ "message": " " }));
+        let blank = blank.send().await;
+        blank.assert_status(422);
+        assert_eq!(
+            blank.json::<serde_json::Value>()["fields"]["message"],
+            "is required"
+        );
 
         // 7. Static CSS file
         let css = client.get("/static/style.css").send().await;

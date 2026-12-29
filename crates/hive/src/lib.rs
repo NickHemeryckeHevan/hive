@@ -5,8 +5,8 @@ pub use hive_core::*;
 
 #[cfg(feature = "macros")]
 pub use hive_macros::{
-    after_request, before_request, delete, errorhandler, get, head, patch, post, put, route,
-    teardown_request, websocket,
+    Schema, after_request, before_request, delete, errorhandler, get, head, patch, post, put,
+    route, teardown_request, websocket,
 };
 
 #[cfg(feature = "sessions")]
@@ -34,21 +34,38 @@ pub use hive_admin::{self, Admin, AdminStore, ListQuery, MemoryTable, Page};
 #[cfg(feature = "admin")]
 pub use hive_macros::AdminModel;
 
+#[cfg(feature = "compression")]
+pub use hive_compress::{self, Compression};
+
+#[cfg(feature = "docs")]
+pub use hive_docs::{self, ApiDocs};
+
+#[cfg(any(feature = "sqlite", feature = "postgres", feature = "jobs"))]
+pub use hive_db::{self, Db, DbError, Migrations, Param, Tx, db, params};
+#[cfg(any(feature = "sqlite", feature = "postgres", feature = "jobs"))]
+pub use hive_macros::migrations;
+
+#[cfg(feature = "jobs")]
+pub use hive_jobs::{self, Jobs};
+#[cfg(feature = "jobs")]
+pub use hive_macros::{daily, every, job};
+
 /// Commonly used types, traits, extractors, and route macros.
 pub mod prelude {
     pub use hive_core;
     pub use hive_core::{
-        App, Blueprint, Body, CompiledApp, Component, Config, Cookies, Files, Form, FromRequest,
-        FromRequestParts, G, HeaderMap, HeaderName, HeaderValue, Headers, HiveError, HookContext,
-        Html, HttpError, IntoResponse, Json, Method, OrAbort, Path, Query, Redirect, Reply,
-        Request, Response, State, StatusCode, Uri, UrlFor, abort, g, json, jsonify, redirect,
-        request, state, try_request, url_for,
+        App, Blueprint, Body, CompiledApp, Component, Config, Cookies, Cors, Created, EventSender,
+        Events, Files, Form, FromRequest, FromRequestParts, G, HeaderMap, HeaderName, HeaderValue,
+        Headers, Health, HiveError, HookContext, Html, HttpError, IntoResponse, Json, Live, Method,
+        OrAbort, Path, Problems, Query, RateLimit, Redirect, Reply, Request, RequestLog, Response,
+        Schema, SecurityHeaders, State, StatusCode, Uri, UrlFor, abort, background, g, invalid,
+        json, jsonify, redirect, request, state, try_request, url_for,
     };
 
     #[cfg(feature = "macros")]
     pub use hive_macros::{
-        after_request, before_request, delete, errorhandler, get, head, patch, post, put, route,
-        teardown_request, websocket,
+        Schema, after_request, before_request, delete, errorhandler, get, head, patch, post, put,
+        route, teardown_request, websocket,
     };
 
     #[cfg(feature = "sessions")]
@@ -72,4 +89,20 @@ pub mod prelude {
     pub use hive_admin::{self, Admin, AdminStore, ListQuery, MemoryTable, Page};
     #[cfg(feature = "admin")]
     pub use hive_macros::AdminModel;
+
+    #[cfg(feature = "compression")]
+    pub use hive_compress::{self, Compression};
+
+    #[cfg(feature = "docs")]
+    pub use hive_docs::{self, ApiDocs};
+
+    #[cfg(any(feature = "sqlite", feature = "postgres", feature = "jobs"))]
+    pub use hive_db::{self, Db, DbError, Migrations, Param, Tx, db, params};
+    #[cfg(any(feature = "sqlite", feature = "postgres", feature = "jobs"))]
+    pub use hive_macros::migrations;
+
+    #[cfg(feature = "jobs")]
+    pub use hive_jobs::{self, Jobs};
+    #[cfg(feature = "jobs")]
+    pub use hive_macros::{daily, every, job};
 }

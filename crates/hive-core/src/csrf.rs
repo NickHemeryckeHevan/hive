@@ -6,13 +6,14 @@
 use http::{HeaderMap, Method, header};
 
 use crate::app::{App, Component};
+use crate::cors::origin_matches;
 use crate::error::HttpError;
 use crate::request::HookContext;
 
 /// Refuses (403) changing requests that a browser sends from another site.
 ///
 /// Sessions switch this on by themselves. Other origins that may post here, such as a separate
-/// frontend, go in the config value `TRUSTED_ORIGINS`.
+/// frontend, go in the config value `TRUSTED_ORIGINS`; [`Cors`](crate::Cors) adds its own.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct CsrfProtect;
 
@@ -45,7 +46,7 @@ impl Component for CsrfProtect {
 pub fn is_cross_origin(headers: &HeaderMap, host: Option<&str>, trusted: &[String]) -> bool {
     let text = |name| headers.get(name).and_then(|v| v.to_str().ok());
     let origin = text(header::ORIGIN);
-    if origin.is_some_and(|o| trusted.iter().any(|t| t.trim_end_matches('/') == o)) {
+    if origin.is_some_and(|o| trusted.iter().any(|t| origin_matches(t, o))) {
         return false;
     }
     match text(header::HeaderName::from_static("sec-fetch-site")) {

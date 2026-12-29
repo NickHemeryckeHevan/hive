@@ -53,6 +53,11 @@ impl Body {
         }
     }
 
+    /// How many bytes this is, unless it is a stream.
+    pub fn exact_size(&self) -> Option<u64> {
+        self.inner.size_hint().exact()
+    }
+
     /// Collect the full body into memory up to `max_bytes`.
     pub async fn collect_bytes(self, max_bytes: usize) -> Result<Bytes, HiveError> {
         self.collect_limited(max_bytes, None)
@@ -322,6 +327,16 @@ impl<T: Serialize> IntoResponse for Json<T> {
             Err(err) => crate::error::HttpError::internal(format!("json serialize error: {err}"))
                 .into_response(),
         }
+    }
+}
+
+/// JSON with status 201, for something that was just made: `-> Reply<Created<Task>>`.
+#[derive(Debug, Clone)]
+pub struct Created<T>(pub T);
+
+impl<T: Serialize> IntoResponse for Created<T> {
+    fn into_response(self) -> Response {
+        (Json(self.0), 201).into_response()
     }
 }
 

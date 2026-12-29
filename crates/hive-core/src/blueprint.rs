@@ -79,6 +79,7 @@ impl Blueprint {
             endpoint: endpoint.into(),
             handler: into_erased(handler),
             source: None,
+            doc: Default::default(),
         });
         self
     }

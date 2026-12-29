@@ -11,6 +11,8 @@
 //!   puts them on the registered blueprint named `api`.
 
 mod admin;
+mod jobs;
+mod schema;
 
 use std::collections::HashSet;
 
@@ -20,8 +22,9 @@ use quote::{format_ident, quote};
 use syn::parse::{Parse, ParseStream};
 use syn::visit_mut::VisitMut;
 use syn::{
-    Expr, ExprArray, ExprAsync, ExprClosure, ExprReturn, FnArg, Item, ItemFn, Lit, LitInt, LitStr,
-    Pat, ReturnType, Stmt, Token, Type, parse_macro_input, parse_quote,
+    Expr, ExprArray, ExprAsync, ExprClosure, ExprReturn, FnArg, GenericArgument, Item, ItemFn, Lit,
+    LitInt, LitStr, Pat, PathArguments, ReturnType, Stmt, Token, Type, parse_macro_input,
+    parse_quote,
 };
 
 // ---------------------------------------------------------------------------------------------
@@ -33,6 +36,7 @@ struct AttrArgs {
     methods: Option<Vec<String>>,
     endpoint: Option<LitStr>,
     blueprint: Option<String>,
+    hidden: bool,
 }
 
 impl Parse for AttrArgs {
@@ -59,10 +63,19 @@ impl Parse for AttrArgs {
                         }
                     },
                     "blueprint" => args.blueprint = Some(blueprint_name(&value)?),
+                    "docs" => match value {
+                        Expr::Lit(syn::ExprLit {
+                            lit: Lit::Bool(shown),
+                            ..
+                        }) => args.hidden = !shown.value,
+                        other => {
+                            return Err(syn::Error::new_spanned(other, "write docs = false"));
+                        }
+                    },
                     _ => {
                         return Err(syn::Error::new_spanned(
                             key,
-                            "expected `methods`, `endpoint` or `blueprint`",
+                            "expected `methods`, `endpoint`, `blueprint` or `docs`",
                         ));
                     }
                 }
@@ -134,9 +147,34 @@ fn returns_reply(func: &ItemFn) -> bool {
         .is_some_and(|seg| seg.ident == "Reply" && seg.arguments.is_empty())
 }
 
+/// The `T` of a handler that says `-> Reply<T>`.
+fn typed_reply(func: &ItemFn) -> Option<Type> {
+    let ReturnType::Type(_, ty) = &func.sig.output else {
+        return None;
+    };
+    generic_arg(ty, &["Reply"])
+}
+
+/// `Json<Task>` with `["Json"]` → `Task`.
+fn generic_arg(ty: &Type, names: &[&str]) -> Option<Type> {
+    let Type::Path(tp) = ty else { return None };
+    let seg = tp.path.segments.last()?;
+    if !names.contains(&seg.ident.to_string().as_str()) {
+        return None;
+    }
+    let PathArguments::AngleBracketed(args) = &seg.arguments else {
+        return None;
+    };
+    args.args.iter().find_map(|arg| match arg {
+        GenericArgument::Type(ty) => Some(ty.clone()),
+        _ => None,
+    })
+}
+
 /// `Ok(x)` → `Ok(x.into_response())`, `Err(e)` → `Err(e.into())`, anything else →
 /// `IntoHandlerResult::into_handler_result(x)`.
-fn wrap_reply_expr(expr: Expr) -> Expr {
+/// With `-> Reply<T>` the value must be a `T`, and stays one.
+fn wrap_reply_expr(expr: Expr, typed: Option<&Type>) -> Expr {
     if let Expr::Call(call) = &expr
         && let Expr::Path(p) = call.func.as_ref()
         && p.path.segments.len() == 1
@@ -144,6 +182,9 @@ fn wrap_reply_expr(expr: Expr) -> Expr {
     {
         let arg = &call.args[0];
         let name = p.path.segments[0].ident.to_string();
+        if name == "Ok" && typed.is_some() {
+            return expr;
+        }
         if name == "Ok" {
             return parse_quote!(::core::result::Result::Ok(
                 hive_core::IntoResponse::into_response(#arg)
@@ -153,7 +194,10 @@ fn wrap_reply_expr(expr: Expr) -> Expr {
             return parse_quote!(::core::result::Result::Err(::core::convert::Into::into(#arg)));
         }
     }
-    parse_quote!(hive_core::IntoHandlerResult::into_handler_result(#expr))
+    match typed {
+        Some(ty) => parse_quote!(hive_core::IntoTyped::<#ty>::into_typed(#expr)),
+        None => parse_quote!(hive_core::IntoHandlerResult::into_handler_result(#expr)),
+    }
 }
 
 /// `abort!(...)` and `return ...` already leave the function; don't wrap them again.
@@ -170,7 +214,9 @@ fn is_diverging(expr: &Expr) -> bool {
     }
 }
 
-struct ReturnWrapper;
+struct ReturnWrapper {
+    typed: Option<Type>,
+}
 
 impl VisitMut for ReturnWrapper {
     // `return` inside these belongs to them, not to the handler.
@@ -187,20 +233,31 @@ impl VisitMut for ReturnWrapper {
             }
             None => parse_quote!(()),
         };
-        ret.expr = Some(Box::new(wrap_reply_expr(inner)));
+        ret.expr = Some(Box::new(wrap_reply_expr(inner, self.typed.as_ref())));
+    }
+}
+
+/// Lets a function declared `-> Reply<()>` or `-> Reply<Json<T>>` end without `Ok(...)`.
+pub(crate) fn rewrite_typed_body(func: &mut ItemFn) {
+    if typed_reply(func).is_some() {
+        rewrite_reply_body(func);
     }
 }
 
 fn rewrite_reply_body(func: &mut ItemFn) {
-    ReturnWrapper.visit_block_mut(&mut func.block);
+    let typed = typed_reply(func);
+    let mut wrapper = ReturnWrapper {
+        typed: typed.clone(),
+    };
+    wrapper.visit_block_mut(&mut func.block);
     match func.block.stmts.last_mut() {
         Some(Stmt::Expr(tail, None)) if !is_diverging(tail) => {
             let inner = tail.clone();
-            *tail = wrap_reply_expr(inner);
+            *tail = wrap_reply_expr(inner, typed.as_ref());
         }
         Some(Stmt::Expr(_, None)) => {}
         _ => func.block.stmts.push(Stmt::Expr(
-            parse_quote!(hive_core::IntoHandlerResult::into_handler_result(())),
+            wrap_reply_expr(parse_quote!(()), typed.as_ref()),
             None,
         )),
     }
@@ -347,6 +404,88 @@ struct Route {
     endpoint: Option<LitStr>,
     blueprint: Option<String>,
     websocket: bool,
+    hidden: bool,
+}
+
+/// What the handler takes and returns, read from its signature.
+fn route_doc(route: &Route, func: &ItemFn) -> TokenStream2 {
+    // Asks for a description without requiring `#[derive(Schema)]`.
+    let schema_of = |ty: &Type| {
+        quote!({
+            use hive_core::doc::{WithSchema as _, WithoutSchema as _};
+            (&hive_core::doc::Probe::<#ty>::new()).schema_ref()
+        })
+    };
+    let rust = |ty: &Type| quote!(#ty).to_string().replace(' ', "");
+
+    let inputs = func.sig.inputs.iter().filter_map(|input| {
+        let FnArg::Typed(arg) = input else {
+            return None;
+        };
+        for (name, kind) in [
+            ("Json", quote!(Json)),
+            ("Form", quote!(Form)),
+            ("Query", quote!(Query)),
+        ] {
+            if let Some(inner) = generic_arg(&arg.ty, &[name]) {
+                let (schema, rust) = (schema_of(&inner), rust(&inner));
+                return Some(quote!(hive_core::doc::InputDoc {
+                    kind: hive_core::doc::InputKind::#kind,
+                    rust: #rust,
+                    schema: #schema,
+                }));
+            }
+        }
+        is_named(&arg.ty, "Files").then(|| {
+            quote!(hive_core::doc::InputDoc {
+                kind: hive_core::doc::InputKind::Files,
+                rust: "Files",
+                schema: ::core::option::Option::None,
+            })
+        })
+    });
+
+    let returned = match &func.sig.output {
+        ReturnType::Type(_, ty) => {
+            Some(generic_arg(ty, &["Reply", "Result"]).unwrap_or_else(|| (**ty).clone()))
+        }
+        ReturnType::Default => None,
+    };
+    let json = returned.as_ref().and_then(|ty| {
+        let made = generic_arg(ty, &["Created"]).map(|inner| (201u16, inner));
+        made.or_else(|| generic_arg(ty, &["Json"]).map(|inner| (200, inner)))
+    });
+    let output = match (&json, &returned) {
+        (Some((status, inner)), _) => {
+            let (schema, rust) = (schema_of(inner), rust(inner));
+            quote!(Json { status: #status, rust: #rust, schema: #schema })
+        }
+        (_, None) => quote!(Empty),
+        (_, Some(ty)) => match ty {
+            Type::Tuple(tuple) if tuple.elems.is_empty() => quote!(Empty),
+            Type::Reference(_) => quote!(Text),
+            ty if is_named(ty, "StatusCode") => quote!(Empty),
+            ty if is_named(ty, "String") => quote!(Text),
+            ty if is_named(ty, "Html") => quote!(Html),
+            ty if is_named(ty, "Events") => quote!(Events),
+            _ => quote!(Unknown),
+        },
+    };
+
+    let text = schema::doc_text(&func.attrs);
+    let listed = !route.hidden && !route.websocket;
+    quote! {
+        hive_core::doc::RouteDoc {
+            text: #text,
+            inputs: vec![#(#inputs),*],
+            output: hive_core::doc::OutputDoc::#output,
+            listed: #listed,
+        }
+    }
+}
+
+fn is_named(ty: &Type, name: &str) -> bool {
+    matches!(ty, Type::Path(tp) if tp.path.segments.last().is_some_and(|seg| seg.ident == name))
 }
 
 fn expand_route(route: Route, mut func: ItemFn) -> syn::Result<TokenStream2> {
@@ -366,7 +505,8 @@ fn expand_route(route: Route, mut func: ItemFn) -> syn::Result<TokenStream2> {
         .map(|s| s.value())
         .unwrap_or_else(|| fn_ident.to_string());
 
-    if returns_reply(&func) && !has_more_routes(&func) {
+    let doc = route_doc(&route, &func);
+    if (returns_reply(&func) || typed_reply(&func).is_some()) && !has_more_routes(&func) {
         rewrite_reply_body(&mut func);
     }
 
@@ -434,6 +574,7 @@ fn expand_route(route: Route, mut func: ItemFn) -> syn::Result<TokenStream2> {
                     endpoint: #endpoint_str.to_string(),
                     handler: #handler_expr,
                     source: ::core::option::Option::Some(__hive_id()),
+                    doc: #doc,
                 }
             }
             hive_core::inventory::submit! {
@@ -482,6 +623,7 @@ fn route_with_methods(
         endpoint: args.endpoint,
         blueprint: args.blueprint,
         websocket,
+        hidden: args.hidden,
     };
     expand_route(route, func)
         .unwrap_or_else(|err| err.to_compile_error())
@@ -693,6 +835,91 @@ pub fn errorhandler(attr: TokenStream, item: TokenStream) -> TokenStream {
 pub fn derive_admin_model(item: TokenStream) -> TokenStream {
     let input = parse_macro_input!(item as syn::DeriveInput);
     admin::expand(input)
+        .unwrap_or_else(|err| err.to_compile_error())
+        .into()
+}
+
+/// Describes a type, and checks values of it before your handler runs:
+///
+/// ```ignore
+/// #[derive(Deserialize, Schema)]
+/// struct NewTask {
+///     /// Shown in the list.
+///     #[check(not_blank, max_length = 100)]
+///     title: String,
+///     #[check(email, message = "is not an address we can mail to")]
+///     owner: Option<String>,
+///     #[check(min = 1, max = 5)]
+///     priority: u8,
+///     #[check(with = not_in_the_past)] // fn(&String) -> Result<(), &'static str>
+///     due: String,
+/// }
+/// ```
+///
+/// Any handler that takes `Json<NewTask>`, `Form<NewTask>` or `Query<NewTask>` then only gets good
+/// ones; others are answered with a 422 that names each field. The rules, doc comments and serde's
+/// names also end up in the API docs and TypeScript types.
+///
+/// Rules: `min`, `max` (numbers), `min_length`, `max_length` (texts and lists), `not_blank`,
+/// `email`, `url`, `one_of("a", "b")`, `with = function`, and `message = "..."` for your own words.
+/// For a rule about several fields put `#[check(with = function)]` on the type, with
+/// `fn(&NewTask, &mut Problems)`.
+#[proc_macro_derive(Schema, attributes(check, serde))]
+pub fn derive_schema(item: TokenStream) -> TokenStream {
+    let input = parse_macro_input!(item as syn::DeriveInput);
+    schema::expand(input)
+        .unwrap_or_else(|err| err.to_compile_error())
+        .into()
+}
+
+fn job_macro(attr: TokenStream, item: TokenStream, kind: jobs::Kind) -> TokenStream {
+    let args = parse_macro_input!(attr as jobs::JobArgs);
+    let func = parse_macro_input!(item as ItemFn);
+    jobs::expand(args, func, kind)
+        .unwrap_or_else(|err| err.to_compile_error())
+        .into()
+}
+
+/// Work that is kept in the database until it is done:
+///
+/// ```ignore
+/// #[job]
+/// async fn welcome(email: String) -> Reply<()> {
+///     mailer().send(&email, "Welcome!").await?;
+/// }
+///
+/// welcome::queue("nora@example.com".into()).await?;            // from a handler
+/// welcome::later(Duration::from_secs(3600), email).await?;     // in an hour
+/// welcome::queue_in(&tx, email).await?;                        // only if `tx` is committed
+/// ```
+///
+/// When it fails it is tried again, 5 times in total or `#[job(tries = 3)]`, each time after a
+/// longer pause. If a server dies halfway another one starts it again, so a job must be able to
+/// run twice.
+#[proc_macro_attribute]
+pub fn job(attr: TokenStream, item: TokenStream) -> TokenStream {
+    job_macro(attr, item, jobs::Kind::Queued)
+}
+
+/// Runs a function over and over: `#[every("5m")] async fn refresh() -> Reply<()>`. Units: `s`,
+/// `m`, `h`, `d`. With a database only one server does it each time.
+#[proc_macro_attribute]
+pub fn every(attr: TokenStream, item: TokenStream) -> TokenStream {
+    job_macro(attr, item, jobs::Kind::Every)
+}
+
+/// Runs a function every day at this time, in UTC: `#[daily("03:00")] async fn clean_up()`.
+#[proc_macro_attribute]
+pub fn daily(attr: TokenStream, item: TokenStream) -> TokenStream {
+    job_macro(attr, item, jobs::Kind::Daily)
+}
+
+/// The `.sql` files of a folder next to `Cargo.toml`, built into the program:
+/// `Db::from_env().migrations(migrations!("migrations"))`.
+#[proc_macro]
+pub fn migrations(item: TokenStream) -> TokenStream {
+    let folder = parse_macro_input!(item as LitStr);
+    jobs::migrations(folder)
         .unwrap_or_else(|err| err.to_compile_error())
         .into()
 }

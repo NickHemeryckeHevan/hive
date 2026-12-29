@@ -13,11 +13,14 @@ use crate::context::{Config, Cookies, G, TypeMap};
 use crate::error::HttpError;
 use crate::response::Body;
 use crate::router::UrlFor;
+use crate::schema::checked;
 
 /// Address of the socket peer. The server puts it in the request's `http::Extensions`;
 /// tests may do the same.
 #[derive(Debug, Clone, Copy)]
 pub struct PeerAddr(pub SocketAddr);
+
+pub(crate) struct RequestId(pub String);
 
 /// Non-body metadata and request-scoped state available to `FromRequestParts` extractors.
 pub struct RequestParts {
@@ -139,7 +142,7 @@ impl Request {
     }
 
     /// Parse a JSON body. Like Flask, the request must say it is JSON (415 otherwise).
-    pub async fn json<T: DeserializeOwned>(self) -> Result<T, HttpError> {
+    pub async fn json<T: DeserializeOwned + 'static>(self) -> Result<T, HttpError> {
         let is_json = self
             .mimetype()
             .is_some_and(|m| m == "application/json" || m.ends_with("+json"));
@@ -149,9 +152,53 @@ impl Request {
             ));
         }
         let bytes = self.into_bytes().await?;
-        serde_json::from_slice(&bytes)
-            .map_err(|e| HttpError::bad_request(format!("invalid JSON body: {e}")))
+        parse_json(&bytes)
     }
+}
+
+/// Read JSON and check the rules of its type. An error names the field it is about.
+fn parse_json<T: DeserializeOwned + 'static>(raw: &[u8]) -> Result<T, HttpError> {
+    let mut json = serde_json::Deserializer::from_slice(raw);
+    let value = serde_path_to_error::deserialize(&mut json).map_err(|e| {
+        let path = e.path().to_string();
+        unreadable("JSON body", &path, &e.inner().to_string())
+    })?;
+    json.end()
+        .map_err(|e| HttpError::bad_request(format!("invalid JSON body: {e}")))?;
+    checked(value)
+}
+
+/// Read `a=1&b=2` (a form or query string) and check the rules of its type.
+pub(crate) fn parse_pairs<T: DeserializeOwned + 'static>(
+    raw: &[u8],
+    what: &str,
+) -> Result<T, HttpError> {
+    let pairs = serde_urlencoded::Deserializer::new(form_urlencoded::parse(raw));
+    let value = serde_path_to_error::deserialize(pairs)
+        .map_err(|e| unreadable(what, &e.path().to_string(), &e.inner().to_string()))?;
+    checked(value)
+}
+
+fn unreadable(what: &str, path: &str, problem: &str) -> HttpError {
+    let at = if path == "." { "" } else { path };
+    let missing = problem
+        .strip_prefix("missing field `")
+        .and_then(|rest| rest.split_once('`'));
+    let (field, text) = match missing {
+        Some((name, _)) if at.is_empty() => (name.to_string(), "is required"),
+        Some((name, _)) => (format!("{at}.{name}"), "is required"),
+        None => (at.to_string(), problem),
+    };
+    let err = HttpError::bad_request(match at {
+        "" => format!("invalid {what}: {problem}"),
+        _ => format!("invalid {what}: {at}: {problem}"),
+    });
+    if field.is_empty() {
+        return err;
+    }
+    // Where in the text it was says nothing to someone filling in a form.
+    let text = text.split(" at line ").next().unwrap_or(text);
+    err.with_fields(vec![(field, text.to_string())])
 }
 
 /// What is known about a request apart from its body. Read it through `hive::request()` or the
@@ -233,9 +280,13 @@ impl RequestInfo {
     }
 
     /// The whole query string parsed into `T`, like Flask's `request.args`.
-    pub fn args<T: DeserializeOwned>(&self) -> Result<T, HttpError> {
-        serde_urlencoded::from_str(self.uri.query().unwrap_or(""))
-            .map_err(|e| HttpError::bad_request(format!("invalid query string: {e}")))
+    pub fn args<T: DeserializeOwned + 'static>(&self) -> Result<T, HttpError> {
+        parse_pairs(self.uri.query().unwrap_or("").as_bytes(), "query string")
+    }
+
+    /// The id of this request in the log; only with [`RequestLog`](crate::RequestLog).
+    pub fn id(&self) -> Option<String> {
+        self.extensions.get::<RequestId>().map(|id| id.0.clone())
     }
 
     /// Whether the visitor's browser wants a web page rather than JSON.

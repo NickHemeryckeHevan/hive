@@ -41,6 +41,28 @@ enum Commands {
         /// Bind port
         #[arg(long, default_value_t = 5000)]
         port: u16,
+        /// With --debug: keep this TypeScript file up to date with the API, e.g. web/src/api.ts
+        #[arg(long, requires = "debug")]
+        types: Option<PathBuf>,
+    },
+    /// Write a TypeScript client for the API of the app in this folder (needs `ApiDocs`)
+    Types {
+        /// Where to write it, e.g. web/src/api.ts
+        file: PathBuf,
+        /// Write nothing, but fail if the file is out of date: for CI
+        #[arg(long)]
+        check: bool,
+        /// Cargo binary target name (optional)
+        #[arg(long)]
+        bin: Option<String>,
+    },
+    /// Write the OpenAPI description of the app in this folder (needs `ApiDocs`)
+    Openapi {
+        /// Where to write it, e.g. openapi.json
+        file: PathBuf,
+        /// Cargo binary target name (optional)
+        #[arg(long)]
+        bin: Option<String>,
     },
     /// Print the routes of the app in this folder
     Routes {
@@ -60,14 +82,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             bin,
             host,
             port,
+            types,
         } => {
-            let mut envs = vec![("HIVE_HOST", host), ("HIVE_PORT", port.to_string())];
+            let mut envs = dot_env(Path::new(".env"))?;
+            envs.push(("HIVE_HOST".into(), host));
+            envs.push(("HIVE_PORT".into(), port.to_string()));
+            if let Some(file) = types {
+                let file = std::path::absolute(file)?;
+                envs.push(("HIVE_TYPES_FILE".into(), file.display().to_string()));
+            }
             if debug {
-                envs.push(("HIVE_DEBUG", "1".to_string()));
-                if std::env::var_os("HIVE_SECRET_KEY").is_none() {
+                envs.push(("HIVE_DEBUG".into(), "1".into()));
+                let has_key = envs.iter().any(|(name, _)| name == "HIVE_SECRET_KEY");
+                if !has_key && std::env::var_os("HIVE_SECRET_KEY").is_none() {
                     // The same key for every restart, so you stay logged in.
                     let key = format!("{}{}", uuid::Uuid::new_v4(), uuid::Uuid::new_v4());
-                    envs.push(("HIVE_SECRET_KEY", key));
+                    envs.push(("HIVE_SECRET_KEY".into(), key));
                 }
                 run_and_watch(bin.as_deref(), &envs)?;
             } else {
@@ -80,9 +110,73 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let mut cmd = cargo("run", bin.as_deref());
             exit_like(cmd.arg("--quiet").envs(envs).status()?);
         }
+        Commands::Types { file, check, bin } => {
+            let new = ask_app("types", bin.as_deref())?;
+            let same = fs::read_to_string(&file).is_ok_and(|old| old == new);
+            if check && !same {
+                let file = file.display();
+                return Err(format!("{file} is out of date: run `hive types {file}`").into());
+            }
+            if !same {
+                fs::write(&file, new)?;
+                println!("Wrote {}", file.display());
+            }
+        }
+        Commands::Openapi { file, bin } => {
+            fs::write(&file, ask_app("openapi", bin.as_deref())?)?;
+            println!("Wrote {}", file.display());
+        }
     }
 
     Ok(())
+}
+
+/// Start the app only to answer a question (`App::command`).
+fn ask_app(question: &str, bin: Option<&str>) -> Result<String, Box<dyn std::error::Error>> {
+    let out = std::env::temp_dir().join(format!("hive-{}", uuid::Uuid::new_v4()));
+    let status = cargo("run", bin)
+        .arg("--quiet")
+        .envs(dot_env(Path::new(".env"))?)
+        .env("HIVE_COMMAND", question)
+        .env("HIVE_COMMAND_OUT", &out)
+        .env("HIVE_DEBUG", "1")
+        .status()?;
+    let answer = fs::read_to_string(&out);
+    let _ = fs::remove_file(&out);
+    exit_like(status);
+    Ok(answer.map_err(|_| "the app gave no answer: does `main` end with `.run(...)`?")?)
+}
+
+/// The settings in `.env`, for development. What is set already wins.
+fn dot_env(file: &Path) -> io::Result<Vec<(String, String)>> {
+    let text = match fs::read_to_string(file) {
+        Ok(text) => text,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(e),
+    };
+    Ok(read_env(&text)
+        .into_iter()
+        .filter(|(name, _)| std::env::var_os(name).is_none())
+        .collect())
+}
+
+/// Lines like `NAME=value`, `export NAME="value"` and `# a comment`.
+fn read_env(text: &str) -> Vec<(String, String)> {
+    text.lines()
+        .map(str::trim)
+        .filter(|line| !line.starts_with('#'))
+        .filter_map(|line| line.strip_prefix("export ").unwrap_or(line).split_once('='))
+        .map(|(name, value)| {
+            let value = value.trim();
+            let quoted = ['"', '\'']
+                .iter()
+                .find_map(|q| value.strip_prefix(*q)?.strip_suffix(*q));
+            // Without quotes ` #` starts a comment.
+            let plain = value.split(" #").next().unwrap_or(value).trim_end();
+            (name.trim().to_string(), quoted.unwrap_or(plain).to_string())
+        })
+        .filter(|(name, _)| !name.is_empty())
+        .collect()
 }
 
 fn cargo(command: &str, bin: Option<&str>) -> Command {
@@ -102,7 +196,7 @@ fn exit_like(status: ExitStatus) {
 
 /// Build and run, again after every change. If the new code doesn't compile, the version that
 /// runs keeps running.
-fn run_and_watch(bin: Option<&str>, envs: &[(&str, String)]) -> io::Result<()> {
+fn run_and_watch(bin: Option<&str>, envs: &[(String, String)]) -> io::Result<()> {
     let mut app: Option<Child> = None;
     let mut seen = None;
     loop {
@@ -132,7 +226,7 @@ fn run_and_watch(bin: Option<&str>, envs: &[(&str, String)]) -> io::Result<()> {
     }
 }
 
-/// Changes whenever a `.rs` or `.toml` file below `dir` is edited, added or removed.
+/// Changes whenever a `.rs`, `.toml` or `.sql` file below `dir` is edited, added or removed.
 fn fingerprint(dir: &Path) -> io::Result<u64> {
     fn walk(dir: &Path, sum: &mut u64) -> io::Result<()> {
         for entry in fs::read_dir(dir)? {
@@ -146,7 +240,10 @@ fn fingerprint(dir: &Path) -> io::Result<u64> {
                 if name != "target" && name != "node_modules" && !name.starts_with('.') {
                     walk(&path, sum)?;
                 }
-            } else if name.ends_with(".rs") || name.ends_with(".toml") {
+            } else if [".rs", ".toml", ".sql"]
+                .iter()
+                .any(|end| name.ends_with(end))
+            {
                 let mut hash = DefaultHasher::new();
                 path.hash(&mut hash);
                 // An editor may be replacing the file right now; then look again next time.
@@ -173,6 +270,7 @@ fn scaffold_project(name: &str, dir: Option<PathBuf>) -> Result<(), Box<dyn std:
     fs::create_dir_all(base.join("src"))?;
     fs::create_dir_all(base.join("templates"))?;
     fs::create_dir_all(base.join("static"))?;
+    fs::create_dir_all(base.join("migrations"))?;
 
     let cargo_toml = format!(
         r#"[package]
@@ -181,35 +279,16 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-hive = {{ git = "https://github.com/NickHemeryckeHevan/hive" }}
+hive = {{ git = "https://github.com/NickHemeryckeHevan/hive", tag = "v{version}", features = ["sqlite", "jobs"] }}
 serde = {{ version = "1", features = ["derive"] }}
 tokio = {{ version = "1", features = ["full"] }}
-"#
+"#,
+        version = env!("CARGO_PKG_VERSION")
     );
 
-    let main_rs = r#"use hive::prelude::*;
+    let main_rs = include_str!("../template/main.rs");
 
-#[get("/")]
-async fn index() -> Reply {
-    render_template!("index.html", title = "Welcome to Hive")
-}
-
-#[get("/hello/<name>")]
-async fn hello(name: String) -> Reply {
-    format!("Hello, {name}!")
-}
-
-#[tokio::main]
-async fn main() -> Result<(), HiveError> {
-    // Routes marked #[get], #[post], ... register themselves.
-    App::new()
-        .with(SessionConfig::default()) // signed with HIVE_SECRET_KEY
-        .with(Templates::from_dir("templates"))
-        .with(StaticFiles::new("/static", "static"))
-        .run("127.0.0.1:5000")
-        .await
-}
-"#;
+    let migration = "CREATE TABLE tasks (\n  id INTEGER PRIMARY KEY,\n  title TEXT NOT NULL,\n  done BOOLEAN NOT NULL DEFAULT FALSE\n);\n";
 
     let index_html = r#"<!doctype html>
 <html lang="en">
@@ -221,7 +300,11 @@ async fn main() -> Result<(), HiveError> {
 <body>
   <main>
     <h1>{{ title }}</h1>
-    <p>Powered by Hive (Rust + Tokio + Hyper).</p>
+    <p>Powered by Hive. Try your API at <a href="/docs/">/docs/</a>.</p>
+    <ul>
+      {% for task in tasks %}<li>{{ task.title }}{% if task.done %} (done){% endif %}</li>
+      {% else %}<li>No tasks yet</li>{% endfor %}
+    </ul>
   </main>
 </body>
 </html>
@@ -250,8 +333,11 @@ WORKDIR /app
 COPY --from=builder /app/target/release/{name} /usr/local/bin/{name}
 COPY --from=builder /app/templates /app/templates
 COPY --from=builder /app/static /app/static
+# SQLite keeps its file here: mount a volume, or set DATABASE_URL to a Postgres address.
+RUN mkdir /data && chown nobody /data
 USER nobody
-# Also needs HIVE_SECRET_KEY when it runs: docker run -e HIVE_SECRET_KEY=...
+ENV DATABASE_URL=sqlite:/data/app.db
+# Also needs HIVE_SECRET_KEY when it runs: docker run -e HIVE_SECRET_KEY=... -v app-data:/data
 ENV HIVE_HOST=0.0.0.0
 ENV HIVE_PORT=5000
 EXPOSE 5000
@@ -264,12 +350,37 @@ ENTRYPOINT ["/usr/local/bin/{name}"]
     fs::write(base.join("templates/index.html"), index_html)?;
     fs::write(base.join("static/style.css"), style_css)?;
     fs::write(base.join("Dockerfile"), dockerfile)?;
-    fs::write(base.join(".gitignore"), "/target\n.env\n")?;
-    fs::write(base.join(".dockerignore"), "target\n.git\n.env\n")?;
+    fs::write(base.join("migrations/001-tasks.sql"), migration)?;
+    fs::write(base.join(".env"), "DATABASE_URL=sqlite:data/app.db\n")?;
+    fs::write(base.join(".gitignore"), "/target\n/data\n.env\n")?;
+    fs::write(base.join(".dockerignore"), "target\ndata\n.git\n.env\n")?;
 
     println!(
         "Created {0}\n\n  cd {0}\n  hive run --debug\n",
         base.display()
     );
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn env_files() {
+        let text =
+            "# a comment\nA=1\nexport B=\"two words\" \nC=x # why\nD='#1'\n\nnonsense\nE=a=b\n";
+        let read = read_env(text);
+        let read: Vec<(&str, &str)> = read.iter().map(|(n, v)| (n.as_str(), v.as_str())).collect();
+        assert_eq!(
+            read,
+            [
+                ("A", "1"),
+                ("B", "two words"),
+                ("C", "x"),
+                ("D", "#1"),
+                ("E", "a=b")
+            ]
+        );
+    }
 }

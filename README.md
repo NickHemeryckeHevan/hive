@@ -2,7 +2,7 @@
 
 A modular, **Flask-inspired async Rust backend framework** built directly on `tokio` and `hyper` 1.x.
 
-Hive brings the core concept behind Flask to idiomatic Rust: a small, approachable core with composable Blueprints, request lifecycle hooks, signed sessions, Jinja2-compatible templates, static file serving, an in-process test client, and a developer CLI—all opt-in via Cargo crates and feature flags.
+Hive brings the core concept behind Flask to idiomatic Rust: a small, approachable core with composable Blueprints, request lifecycle hooks, signed sessions, Jinja2-compatible templates, checked input with automatic API docs and a TypeScript client, a database helper, background jobs, an in-process test client, and a developer CLI—all opt-in via Cargo crates and feature flags.
 
 ---
 
@@ -61,7 +61,8 @@ async fn main() -> Result<(), HiveError> {
 ```
 
 Run it with `hive run --debug`: it restarts when you change code, shows template edits at once and
-puts error details on the page. `hive new myapp` makes a project like this.
+puts error details on the page. `hive new myapp` makes a complete project: an API
+with docs, a SQLite database, a nightly job, tests and a Dockerfile.
 
 ---
 
@@ -127,6 +128,158 @@ Uploads are held in memory while the request runs; `MAX_CONTENT_LENGTH` (16 MiB)
 
 ---
 
+## Safe and fast by default
+
+One line each; take what you need.
+
+```rust
+App::new()
+    .with(RequestLog)                               // method, path, status, time and id of each request
+    .with(Health::new())                            // /health and /health/ready, for load balancers
+    .with(SecurityHeaders::new().https())           // nosniff, no framing, HSTS; .csp("…") for a policy
+    .with(Compression)                              // brotli or gzip
+    .with(Cors::allow("https://app.example.com"))   // a frontend on another address
+    .with(RateLimit::per_minute(600))
+    .with(RateLimit::per_minute(5).path("/login").method(Method::POST))
+```
+
+- **CORS**: `.and("https://*.example.com")` adds more. With `DEBUG` on, `localhost` on any port may
+  call too, so a Vite dev server just works. Error answers get the headers as well. Named sites may
+  also post with cookies, but browsers only send those between addresses of the same site
+  (`app.example.com` and `api.example.com`) unless you change `SameSite`. `Cors::allow_any()` is
+  for public data and never works with cookies.
+- **Rate limits** count per visitor (an IPv6 network counts as one), or by what you choose:
+  `.by(|req| req.header("x-key").map(str::to_string))`. Each server counts for itself. Behind a
+  proxy set `TRUSTED_PROXIES`, or all visitors look like one.
+- **Request ids**: every answer has an `x-request-id`; it is in the log lines and in the JSON of a
+  500. `HIVE_LOG_FORMAT=json` writes logs for a log service.
+- **Readiness**: `.health_check("mail", || async { … })` adds your own check to `/health/ready`. The
+  database adds itself.
+
+---
+
+## Checked input, API docs and a TypeScript client
+
+Describe your types once:
+
+```rust
+/// A task to do.
+#[derive(Serialize, Deserialize, Schema)]
+struct NewTask {
+    #[check(not_blank, max_length = 200)]
+    title: String,
+    #[check(email)]
+    owner: Option<String>,
+    #[check(min = 1, max = 5)]
+    priority: u8,
+}
+
+/// Add a task.
+#[post("/tasks", blueprint = api)]
+async fn add_task(new: Json<NewTask>) -> Reply<Created<Task>> {
+    // Only called with good input.
+    Created(db().insert("tasks", &*new).await?)
+}
+```
+
+- **Bad input** answers 422 with a problem per field, ready to show in a form:
+  `{"error": "…", "fields": {"title": "is required"}, "status": 422}`. It works for `Json`, `Form`,
+  `Query`, `args()` and `files.form()`, also in lists and nested types.
+- **Checks**: `min`, `max`, `min_length`, `max_length`, `not_blank`, `email`, `url`,
+  `one_of("a", "b")`, `with = my_function`; `message = "…"` replaces the text. Compare fields with
+  `#[check(with = my_function)]` on the struct. From a handler: `return Err(invalid("title", "is taken"))`.
+- **API docs**: `.with(ApiDocs::new().only("/api"))` puts a page at `/docs/` where you can read and
+  try every route, and OpenAPI at `/docs/openapi.json`. Doc comments become the explanation. Only
+  with `DEBUG` on, unless you add `.public()`. Leave a route out with `#[get("/x", docs = false)]`.
+- **TypeScript**: `hive types web/src/api.ts` writes a client with all types;
+  `hive run --debug --types web/src/api.ts` keeps it up to date while you work, and
+  `hive types web/src/api.ts --check` fails in CI when it is old.
+
+```ts
+import { api, ApiError } from "./api";
+try {
+  const task = await api.addTask({ title: "Feed the bees", priority: 1 });
+} catch (e) {
+  if (e instanceof ApiError) show(e.fields.title);
+}
+```
+
+- **Say what a route returns** with `Reply<Json<Task>>`, `Reply<Created<Task>>` (201) or `Reply<()>`.
+  A plain `-> Reply` still works, but the docs can't know what comes out.
+
+---
+
+## Database (opt-in)
+
+Features `sqlite` and `postgres`. SQL in, your own structs out:
+
+```rust
+App::new().with(Db::from_env().migrations(migrations!("migrations"))) // DATABASE_URL
+
+let open: Vec<Task> = db().all("SELECT * FROM tasks WHERE done = $1", params![false]).await?;
+let task: Option<Task> = db().one("SELECT * FROM tasks WHERE id = $1", params![id]).await?;
+let count: i64 = db().value("SELECT COUNT(*) FROM tasks", params![]).await?;
+let task: Task = db().insert("tasks", &new).await?;
+let task: Option<Task> = db().update("tasks", id, &changes).await?;
+
+let tx = db().begin().await?; // undone unless you commit, also after a `?`
+tx.run("UPDATE tasks SET done = $1", params![true]).await?;
+tx.commit().await?;
+```
+
+- **Addresses**: `sqlite:data/app.db`, `sqlite::memory:`, `postgres://user:password@host/name`.
+  For a Postgres with its own certificate add `?sslmode=require&sslrootcert=file.pem`.
+- **Migrations**: `migrations/001-tasks.sql`, `002-….sql`, built into the program and run once each,
+  in order, before the server starts. Never change one that ran; add a new file. Several servers
+  may start at the same time.
+- Values always go through `params!`, so they can't change the query. `$1` works in both databases.
+- Use `err.is_duplicate()` for "already exists".
+
+---
+
+## Background work, jobs and live events
+
+```rust
+background(async { send_statistics().await }); // after the answer; a restart loses it
+
+#[job] // feature `jobs`: waits in the database, tried again when it fails
+async fn welcome(email: String) -> Reply<()> { … }
+welcome::queue(user.email).await?;             // or ::later(delay, …), ::queue_in(&tx, …)
+
+#[every("5m")]
+async fn refresh_prices() -> Reply<()> { … }
+
+#[daily("03:00")] // UTC
+async fn clean_up() -> Reply<()> { … }
+
+App::new().with(Db::from_env()).with(Jobs::new()) // .workers(4)
+```
+
+- **Jobs run at least once**: if a server dies halfway, another one starts the job again. Make them
+  safe to repeat. After five tries (`#[job(tries = 3)]`) a job stays in the table `hive_jobs` as
+  `failed`, with its error, for 30 days. `queue_in(&tx, …)` only counts if the transaction does.
+- **Schedules** run on one server at a time when there is a database.
+- On Ctrl+C or SIGTERM the server waits for running work (`SHUTDOWN_TIMEOUT`).
+
+Live updates to the browser (`new EventSource("/news")`):
+
+```rust
+#[get("/news")]
+async fn news() -> Events { state::<Live>().events() } // App::new().state(Live::new())
+
+state::<Live>().send("task", &task); // to everyone listening to this server
+
+#[get("/progress")]
+async fn progress() -> Events {
+    Events::new(|mut out| async move {
+        for step in 1..=10 { out.send(&step).await?; }
+        Ok(())
+    })
+}
+```
+
+---
+
 ## Sessions and safety
 
 - **The secret key** comes from `HIVE_SECRET_KEY` (make one with `openssl rand -hex 32`). Without it
@@ -148,7 +301,7 @@ A panel like Django's to list, search, filter, sort, add, change and delete your
 the feature, describe your types, and connect them to where they are kept:
 
 ```toml
-hive = { git = "https://github.com/NickHemeryckeHevan/hive", features = ["admin"] }
+hive = { git = "https://github.com/NickHemeryckeHevan/hive", tag = "v0.1.0", features = ["admin"] }
 ```
 
 ```rust
@@ -164,7 +317,7 @@ struct Task {
     internal_code: Option<String>,
 }
 
-impl AdminStore<Task> for Db {
+impl AdminStore<Task> for Tasks {
     async fn all(&self) -> Result<Vec<Task>, HttpError> { /* SELECT … */ }
     async fn get(&self, id: &str) -> Result<Option<Task>, HttpError> { /* … */ }
     async fn create(&self, task: Task) -> Result<(), HttpError> { /* … */ }
@@ -174,10 +327,10 @@ impl AdminStore<Task> for Db {
 
 App::new()
     .with(SessionConfig::default())
-    .with(Admin::new().title("My shop").model::<Task>(db)) // at /admin/
+    .with(Admin::new().title("My shop").model::<Task>(Tasks)) // at /admin/
 ```
 
-- **Storage**: Hive has no database of its own. `MemoryTable` keeps items in memory to try things out.
+- **Storage**: the panel uses whatever you keep things in. `MemoryTable` keeps items in memory to try things out.
   For large tables also write `AdminStore::list`, so the database does the searching and paging.
 - **Logging in**: as `admin` (or `HIVE_ADMIN_USER`) with `HIVE_ADMIN_PASSWORD`; with `DEBUG` on a
   password is made up and shown in the log. For your own accounts:
@@ -205,7 +358,11 @@ App::new()
 | `ADMIN_USER`, `ADMIN_PASSWORD` | Login of the admin panel, if you use it | `admin`, none |
 | `HEADER_TIMEOUT`, `BODY_TIMEOUT` | Seconds a client may keep the server waiting | 30 |
 | `SHUTDOWN_TIMEOUT` | Seconds running requests get to finish on Ctrl+C or SIGTERM | 30 |
+| `DATABASE_URL` | Which database `Db::from_env()` opens (environment only, without `HIVE_`) | |
+| `HIVE_LOG_FORMAT` | `json` for logs a machine reads (environment only) | text |
 | `HIVE_HOST`, `HIVE_PORT` | Replace the address given to `.run(...)` (environment only) | |
+
+`hive run`, `hive types` and `hive openapi` also read a `.env` file in the folder of the app.
 
 ---
 
@@ -240,9 +397,13 @@ App::new()
 | Flask-Admin, Django's `admin.site.register(Task)` | `Admin::new().model::<Task>(store)` |
 | `@sock.route("/echo")` (Flask-Sock) | `#[websocket("/echo")]` |
 | Flask-Session, Flask-WTF's `CSRFProtect` | `SessionConfig::store(...)`, on by default with sessions |
+| Flask-CORS, Flask-Limiter, Flask-Talisman, Flask-Compress | `Cors`, `RateLimit`, `SecurityHeaders`, `Compression` |
+| Marshmallow / Pydantic + flask-smorest / FastAPI's `/docs` | `#[derive(Schema)]` + `ApiDocs` |
+| Flask-SQLAlchemy, Flask-Migrate | `Db` with plain SQL, `migrations!` |
+| Celery, APScheduler | `#[job]`, `#[every("5m")]`, `#[daily("03:00")]` |
 | `static_folder` / `send_from_directory` | `hive-static`: `send_from_directory`, `send_file`: streaming, ranges, ETag/`304`, traversal defense |
 | `app.test_client()` | `TestClient::new(app)` (`hive-testing`: in-process, persistent cookie jar, JSON/form/upload helpers); `TestServer` for a real port |
-| `flask run --debug`, `flask routes` | `hive run --debug`, `hive routes` (`hive-cli`) |
+| `flask run --debug`, `flask routes` | `hive run --debug`, `hive routes`, `hive types`, `hive openapi` (`hive-cli`) |
 
 ---
 
@@ -251,15 +412,19 @@ App::new()
 | Crate | Purpose |
 | :--- | :--- |
 | [`crates/hive`](crates/hive) | Facade crate re-exporting all enabled components via `hive::prelude::*` |
-| [`crates/hive-core`](crates/hive-core) | `App`, `Blueprint`, Flask-converter router, `url_for`, extractors, `IntoResponse`, hooks, `G`, `Config`, `HttpError`, Hyper 1.x server |
-| [`crates/hive-macros`](crates/hive-macros) | Proc-macros: `#[route]`, `#[get]`, `#[post]`, `#[put]`, `#[delete]`, `#[patch]`, `#[head]`, `#[websocket]`, `#[before_request]`, `#[after_request]`, `#[teardown_request]`, `#[errorhandler]` |
+| [`crates/hive-core`](crates/hive-core) | `App`, `Blueprint`, Flask-converter router, `url_for`, extractors, `IntoResponse`, hooks, `G`, `Config`, `HttpError`, CORS, limits, health checks, events, Hyper 1.x server |
+| [`crates/hive-macros`](crates/hive-macros) | Proc-macros: `#[route]`, `#[get]`, `#[post]`, `#[put]`, `#[delete]`, `#[patch]`, `#[head]`, `#[websocket]`, `#[before_request]`, `#[after_request]`, `#[teardown_request]`, `#[errorhandler]`, `#[derive(Schema)]`, `#[job]`, `#[every]`, `#[daily]`, `migrations!` |
 | [`crates/hive-session`](crates/hive-session) | Signed cookie sessions, sessions in memory, files or your own `SessionStore`, key rotation, flash messages |
 | [`crates/hive-templates`](crates/hive-templates) | MiniJinja template engine with autoescaping and Flask-style context globals |
 | [`crates/hive-static`](crates/hive-static) | Static files, `send_from_directory` and `send_file` with ranges, ETag & path-traversal protection |
 | [`crates/hive-ws`](crates/hive-ws) | WebSocket routes |
 | [`crates/hive-admin`](crates/hive-admin) | Admin panel, only with the feature `admin` |
+| [`crates/hive-compress`](crates/hive-compress) | Brotli and gzip |
+| [`crates/hive-docs`](crates/hive-docs) | API docs page, OpenAPI and the TypeScript client |
+| [`crates/hive-db`](crates/hive-db) | SQLite and Postgres, only with the features `sqlite` and `postgres` |
+| [`crates/hive-jobs`](crates/hive-jobs) | Queue and schedules, only with the feature `jobs` |
 | [`crates/hive-testing`](crates/hive-testing) | In-process `TestClient` with persistent cookie jar and response assertions |
-| [`crates/hive-cli`](crates/hive-cli) | Developer CLI (`hive new`, `hive routes`, `hive run`) |
+| [`crates/hive-cli`](crates/hive-cli) | Developer CLI (`hive new`, `hive run`, `hive routes`, `hive types`, `hive openapi`) |
 | [`examples/demo`](examples/demo) | Full demo app combining Blueprints, hooks, sessions, flash messages, MiniJinja templates, and static assets |
 
 ---
@@ -271,6 +436,9 @@ Hive ships with a ready-to-use multi-stage `Dockerfile` powered by **`cargo-chef
 ```bash
 # Build the container image (dependencies cached via cargo-chef)
 docker build -t hive-demo .
+
+# Also test the database parts on Postgres (each test makes its own database there)
+HIVE_TEST_POSTGRES=postgres://postgres:hive@127.0.0.1:5432/postgres cargo test -p hive-db -p hive-jobs
 
 # Run the demo server on port 5000
 docker run --rm -p 5000:5000 \

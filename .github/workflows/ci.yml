@@ -14,6 +14,16 @@ env:
 jobs:
   check:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_PASSWORD: hive
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U postgres" --health-interval 2s --health-retries 30
+    env:
+      HIVE_TEST_POSTGRES: postgres://postgres:hive@127.0.0.1:5432/postgres
+      HIVE_TEST_CLIENT: ${{ github.workspace }}/target/api.ts
     steps:
       - uses: actions/checkout@v4
       - run: rustup toolchain install stable --profile minimal --component rustfmt,clippy && rustup default stable
@@ -24,3 +34,13 @@ jobs:
       # Each crate must also build without its optional parts.
       - run: cargo check -p hive --no-default-features --locked
       - run: cargo check -p hive-core --no-default-features --locked
+      - run: cargo check -p hive --no-default-features --features sqlite --locked
+      - run: cargo check -p hive --no-default-features --features postgres,jobs --locked
+      # The TypeScript client that the tests wrote.
+      - run: npx --yes --package typescript@5 tsc --noEmit --strict --target es2022 --lib es2022,dom,dom.iterable --module esnext --moduleResolution bundler target/api.ts
+      # A new project must work as it is.
+      - run: |
+          cargo run --locked --bin hive -- new started --dir "$RUNNER_TEMP"
+          cd "$RUNNER_TEMP/started"
+          sed -i "s#git = \"[^\"]*\", tag = \"[^\"]*\"#path = \"$GITHUB_WORKSPACE/crates/hive\"#" Cargo.toml
+          cargo test

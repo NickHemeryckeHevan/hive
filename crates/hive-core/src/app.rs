@@ -4,10 +4,13 @@ use std::sync::Arc;
 
 use http::Method;
 
+use crate::background::Outcome;
 use crate::blueprint::{Blueprint, default_endpoint_name};
 use crate::context::{Config, TypeMap};
 use crate::error::{HiveError, HttpError};
+use crate::extract::BoxFuture;
 use crate::handler::{Handler, RouteSpec, into_erased, macro_routes_of};
+use crate::health::{HealthCheck, RequestLog};
 use crate::hooks::{
     AfterHook, BeforeHook, ErrorHandlerFn, TeardownHook, make_after_hook, make_before_hook,
     make_error_handler, make_teardown_hook,
@@ -21,6 +24,14 @@ pub trait Component {
     fn register(self, app: App) -> App;
 }
 
+/// Runs when the app starts; see [`App::on_start`] and [`App::on_serve`].
+pub(crate) type StartHook =
+    Arc<dyn Fn(CompiledApp) -> BoxFuture<'static, Result<(), HttpError>> + Send + Sync>;
+
+/// Something the `hive` command can ask the app; see [`App::command`].
+pub(crate) type AppCommand =
+    Arc<dyn Fn(CompiledApp) -> BoxFuture<'static, Result<String, HttpError>> + Send + Sync>;
+
 pub(crate) struct BlueprintHooks {
     pub before: Vec<BeforeHook>,
     pub after: Vec<AfterHook>,
@@ -33,6 +44,16 @@ pub struct AppInner {
     pub config: Config,
     pub state: TypeMap,
     pub(crate) router: CompiledRouter,
+    pub(crate) first_hooks: Vec<BeforeHook>,
+    pub(crate) last_hooks: Vec<AfterHook>,
+    pub(crate) start_hooks: Vec<StartHook>,
+    pub(crate) serve_hooks: Vec<StartHook>,
+    pub(crate) health_checks: Vec<(String, HealthCheck)>,
+    pub(crate) commands: HashMap<String, AppCommand>,
+    pub(crate) log_requests: bool,
+    pub(crate) started: tokio::sync::OnceCell<()>,
+    pub(crate) stopping: tokio_util::sync::CancellationToken,
+    pub(crate) tasks: tokio_util::task::TaskTracker,
     pub(crate) before_hooks: Vec<BeforeHook>,
     pub(crate) after_hooks: Vec<AfterHook>,
     pub(crate) teardown_hooks: Vec<TeardownHook>,
@@ -47,6 +68,12 @@ pub struct App {
     state: TypeMap,
     routes: Vec<RouteSpec>,
     blueprints: Vec<Blueprint>,
+    first_hooks: Vec<BeforeHook>,
+    last_hooks: Vec<AfterHook>,
+    start_hooks: Vec<StartHook>,
+    serve_hooks: Vec<StartHook>,
+    health_checks: Vec<(String, HealthCheck)>,
+    commands: HashMap<String, AppCommand>,
     before_hooks: Vec<BeforeHook>,
     after_hooks: Vec<AfterHook>,
     teardown_hooks: Vec<TeardownHook>,
@@ -71,6 +98,12 @@ impl App {
             state: TypeMap::new(),
             routes: Vec::new(),
             blueprints: Vec::new(),
+            first_hooks: Vec::new(),
+            last_hooks: Vec::new(),
+            start_hooks: Vec::new(),
+            serve_hooks: Vec::new(),
+            health_checks: Vec::new(),
+            commands: HashMap::new(),
             before_hooks: Vec::new(),
             after_hooks: Vec::new(),
             teardown_hooks: Vec::new(),
@@ -167,6 +200,7 @@ impl App {
             endpoint: endpoint.into(),
             handler: into_erased(handler),
             source: None,
+            doc: Default::default(),
         });
         self
     }
@@ -224,6 +258,75 @@ impl App {
     /// Mount a [`Blueprint`] onto the application.
     pub fn register_blueprint(mut self, blueprint: Blueprint) -> Self {
         self.blueprints.push(blueprint);
+        self
+    }
+
+    /// For components: a hook that runs before all `before_request` hooks, whatever the order in
+    /// which things were added. Sessions are not ready yet.
+    pub fn first<F, Fut>(mut self, f: F) -> Self
+    where
+        F: Fn(HookContext) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = Result<Option<Response>, HttpError>> + Send + 'static,
+    {
+        self.first_hooks.push(make_before_hook(f));
+        self
+    }
+
+    /// For components: a hook that sees every answer after all `after_request` hooks, also error
+    /// pages. These run in the order they were added.
+    pub fn last<F, Fut>(mut self, f: F) -> Self
+    where
+        F: Fn(HookContext, Response) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = Result<Response, HttpError>> + Send + 'static,
+    {
+        self.last_hooks.push(make_after_hook(f));
+        self
+    }
+
+    /// Prepare something before the first request, such as filling a cache. If it fails the
+    /// server doesn't start. `state::<T>()` works in it. Also runs in tests.
+    pub fn on_start<F, Fut>(mut self, f: F) -> Self
+    where
+        F: Fn(CompiledApp) -> Fut + Send + Sync + 'static,
+        Fut: Future + Send + 'static,
+        Fut::Output: Outcome,
+    {
+        self.start_hooks.push(make_start_hook(f));
+        self
+    }
+
+    /// Like [`App::on_start`], for work that goes on in the background while serving
+    /// ([`CompiledApp::background`]). Does not run with a `TestClient`.
+    pub fn on_serve<F, Fut>(mut self, f: F) -> Self
+    where
+        F: Fn(CompiledApp) -> Fut + Send + Sync + 'static,
+        Fut: Future + Send + 'static,
+        Fut::Output: Outcome,
+    {
+        self.serve_hooks.push(make_start_hook(f));
+        self
+    }
+
+    /// Something that must work before visitors may come; see [`Health`](crate::Health).
+    pub fn health_check<F, Fut>(mut self, name: impl Into<String>, f: F) -> Self
+    where
+        F: Fn() -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = Result<(), HttpError>> + Send + 'static,
+    {
+        let check: HealthCheck = Arc::new(move || Box::pin(f()));
+        self.health_checks.push((name.into(), check));
+        self
+    }
+
+    /// For components: answer `HIVE_COMMAND=name`, which the `hive` command uses to ask the app
+    /// something instead of serving.
+    pub fn command<F, Fut>(mut self, name: impl Into<String>, f: F) -> Self
+    where
+        F: Fn(CompiledApp) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = Result<String, HttpError>> + Send + 'static,
+    {
+        let command: AppCommand = Arc::new(move |app| Box::pin(f(app)));
+        self.commands.insert(name.into(), command);
         self
     }
 
@@ -291,6 +394,7 @@ impl App {
                 pattern,
                 handler: spec.handler,
                 source: spec.source,
+                doc: spec.doc,
             });
         }
 
@@ -300,8 +404,28 @@ impl App {
 
         let router = CompiledRouter::build(compiled_routes)?;
 
+        // Forgotten in `main`, these would silently never run.
+        if self.state.get::<crate::auto::JobsEnabled>().is_none()
+            && let Some(job) = crate::auto::jobs().next()
+        {
+            self.notes.push(format!(
+                "`{}` is a job, but nothing runs jobs: add `.with(Jobs::new())` to the app",
+                job.name
+            ));
+        }
+
         Ok(CompiledApp {
             inner: Arc::new(AppInner {
+                first_hooks: self.first_hooks,
+                last_hooks: self.last_hooks,
+                start_hooks: self.start_hooks,
+                serve_hooks: self.serve_hooks,
+                health_checks: self.health_checks,
+                commands: self.commands,
+                log_requests: self.state.get::<RequestLog>().is_some(),
+                started: Default::default(),
+                stopping: Default::default(),
+                tasks: Default::default(),
                 config: self.config,
                 state: self.state,
                 router,
@@ -365,6 +489,18 @@ impl App {
     }
 }
 
+fn make_start_hook<F, Fut>(f: F) -> StartHook
+where
+    F: Fn(CompiledApp) -> Fut + Send + Sync + 'static,
+    Fut: Future + Send + 'static,
+    Fut::Output: Outcome,
+{
+    Arc::new(move |app| {
+        let work = f(app);
+        Box::pin(async move { work.await.outcome() })
+    })
+}
+
 fn flatten_blueprint(
     bp: Blueprint,
     parent_name: &str,
@@ -403,6 +539,7 @@ fn flatten_blueprint(
             pattern,
             handler: spec.handler,
             source: spec.source,
+            doc: spec.doc,
         });
     }
 
@@ -463,6 +600,27 @@ pub struct CompiledApp {
 }
 
 impl CompiledApp {
+    pub(crate) fn from_inner(inner: Arc<AppInner>) -> Self {
+        Self { inner }
+    }
+
+    /// Run the [`App::on_start`] hooks, once. Serving does this by itself.
+    pub async fn start(&self) -> Result<(), HiveError> {
+        let run = || async {
+            for hook in &self.inner.start_hooks {
+                let started = self.scope(hook(self.clone())).await;
+                started.map_err(|e| HiveError::Start(e.to_string()))?;
+            }
+            Ok(())
+        };
+        self.inner.started.get_or_try_init(run).await.map(|_| ())
+    }
+
+    /// Shared state added with [`App::state`].
+    pub fn state<T: Send + Sync + 'static>(&self) -> Option<Arc<T>> {
+        self.inner.state.get::<T>()
+    }
+
     pub fn inner(&self) -> &Arc<AppInner> {
         &self.inner
     }

@@ -127,11 +127,11 @@ impl Files {
     }
 
     /// The text fields as your own struct, like `Form<T>`.
-    pub fn form<T: DeserializeOwned>(&self) -> Result<T, HttpError> {
+    pub fn form<T: DeserializeOwned + 'static>(&self) -> Result<T, HttpError> {
         let invalid = |e: String| HttpError::bad_request(format!("invalid form body: {e}"));
         let encoded =
             serde_urlencoded::to_string(&self.fields).map_err(|e| invalid(e.to_string()))?;
-        serde_urlencoded::from_str(&encoded).map_err(|e| invalid(e.to_string()))
+        crate::request::parse_pairs(encoded.as_bytes(), "form body")
     }
 }
 

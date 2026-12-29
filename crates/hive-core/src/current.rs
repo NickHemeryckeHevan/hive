@@ -42,12 +42,15 @@ pub fn g() -> G {
     request().g.clone()
 }
 
-/// Shared state added with `App::state(...)`, for use inside a handler or hook.
+/// Shared state added with `App::state(...)`, for use inside a handler, hook, job or other
+/// background work.
 ///
 /// # Panics
-/// Outside a request, or when the app has no state of type `T` (like a missing Flask extension).
+/// Outside those, or when the app has no state of type `T` (like a missing Flask extension).
 pub fn state<T: Send + Sync + 'static>() -> std::sync::Arc<T> {
-    request().state::<T>().unwrap_or_else(|| {
+    let app = crate::background::try_app()
+        .expect("hive::state() called outside a request or background work");
+    app.state::<T>().unwrap_or_else(|| {
         panic!(
             "no `{0}` in the app: add `.state(...)` with a `{0}` to App",
             std::any::type_name::<T>()

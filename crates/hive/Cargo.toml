@@ -7,7 +7,7 @@ repository.workspace = true
 description = "A modular, Flask-inspired async Rust backend framework built on tokio and hyper"
 
 [features]
-default = ["macros", "sessions", "templates", "static-files", "websockets", "testing"]
+default = ["macros", "sessions", "templates", "static-files", "websockets", "testing", "compression", "docs"]
 macros = ["dep:hive-macros"]
 sessions = ["dep:hive-session"]
 templates = ["dep:hive-templates", "sessions"]
@@ -16,6 +16,13 @@ websockets = ["dep:hive-ws"]
 testing = ["dep:hive-testing"]
 # An admin panel like Django's. Not on by default.
 admin = ["dep:hive-admin", "macros", "sessions"]
+compression = ["dep:hive-compress"]
+docs = ["dep:hive-docs", "macros"]
+# The database helper, for one kind of database or both.
+sqlite = ["dep:hive-db", "hive-db/sqlite", "macros"]
+postgres = ["dep:hive-db", "hive-db/postgres", "macros"]
+# A queue and schedules. Also choose `sqlite` or `postgres`.
+jobs = ["dep:hive-jobs", "dep:hive-db", "macros"]
 
 [dependencies]
 hive-core.workspace = true
@@ -25,6 +32,10 @@ hive-templates = { workspace = true, optional = true }
 hive-static = { workspace = true, optional = true }
 hive-admin = { workspace = true, optional = true }
 hive-ws = { workspace = true, optional = true }
+hive-compress = { workspace = true, optional = true }
+hive-docs = { workspace = true, optional = true }
+hive-db = { workspace = true, optional = true }
+hive-jobs = { workspace = true, optional = true }
 hive-testing = { workspace = true, optional = true }
 
 [dev-dependencies]

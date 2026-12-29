@@ -1,0 +1,12 @@
+[package]
+name = "hive-docs"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "API docs, OpenAPI and a TypeScript client for Hive apps, made from the handlers"
+
+[dependencies]
+hive-core.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
