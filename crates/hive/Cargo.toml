@@ -18,6 +18,8 @@ testing = ["dep:hive-testing"]
 admin = ["dep:hive-admin", "macros", "sessions"]
 # The plugin for that panel that sends events of the app to an https address.
 admin-webhook = ["admin", "hive-admin/webhook"]
+# People can upload plugins in that panel. They run in a sandbox.
+admin-uploads = ["admin", "hive-admin/uploads"]
 compression = ["dep:hive-compress"]
 docs = ["dep:hive-docs", "macros"]
 # The database helper, for one kind of database or both.

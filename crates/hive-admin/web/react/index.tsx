@@ -4,7 +4,7 @@ import type { ComponentType, ReactNode } from 'react'
 import {
   Admin, cellClass, countOf, editorKeys, fieldLook, iconPath, jobLine, menuOf, shortCount, tickAll, titleOf,
 } from '../core'
-import type { Cell, Doomed, Form, Input, List, Person, Plugin, Screen, State, Store } from '../core'
+import type { Cell, Doomed, Form, Input, List, Person, Plugin, Screen, State, Store, Uploads } from '../core'
 import '../core/admin.css'
 import '../core/cells.css'
 
@@ -299,10 +299,37 @@ const About = ({ plugin }: { plugin: Plugin }) => <>
   {plugin.warning && <p className="note bad">{plugin.warning}</p>}
 </>
 
+/** Adding a plugin of your own. It does nothing until someone read what it asks for and said yes. */
+const UploadPart = ({ uploads, busy }: { uploads: Uploads; busy: boolean }) => <>
+  <details className="card">
+    <summary>Upload a plugin</summary>
+    <p>A <code>.wasm</code> file of at most {uploads.most}. First you see what it asks for; it does nothing until you say yes.</p>
+    <p className="warn">Hive doesn&apos;t check plugins from others for security holes. Installing one is at your own risk.</p>
+    <form method="post" data-do="upload">
+      <div className="field"><label htmlFor="file">File</label><input id="file" type="file" name="file" accept=".wasm" required /></div>
+      <button className="main" disabled={busy}>Upload</button>
+    </form>
+  </details>
+  {uploads.waiting.map((one) => <section key={one.id} className="card plugin" aria-labelledby={`u-${one.id}`}>
+    <div className="plugin-head"><span className="chip"><Icon name={one.icon} /></span><h2 id={`u-${one.id}`}>{one.name} <small>{one.version}</small></h2></div>
+    <p className="note">Uploaded by {one.who}, {one.when}, {one.size}.{one.replaces && ` In place of version ${one.replaces}.`}</p>
+    <p>{one.about}</p>
+    <h3>What it asks for</h3>
+    <ul className="asks">{one.asks.map((ask) => <li key={ask.text}>{ask.new && <><b className="badge">New</b> </>}{ask.text}</li>)}{!one.asks.length && <li>Nothing special.</li>}</ul>
+    <p className="warn"><b>Not checked by Hive.</b> Nobody looked at this plugin for security holes. A mistake in it, or a bad intention, can leak what it sees or harm your site and your visitors. Only say yes if you know and trust its maker.</p>
+    <form method="post" data-do="answer" data-key={one.id} className="actions"><button className="main" name="yes" value="true" disabled={busy}>Yes, install it</button> <button name="yes" value="false" disabled={busy}>No, throw it away</button></form>
+  </section>)}
+  {uploads.broken.map((one) => <div key={one.key} className="card row">
+    <div><b>{one.name}</b> does not work.<p className="note bad">{one.why}</p></div>
+    <form method="post" data-do="remove" data-key={one.key}><button className="danger" disabled={busy}>Remove</button></form>
+  </div>)}
+</>
+
 function Plugins({ state, store }: { state: State; store: Store }) {
   return <>
     <Head state={state}>{store.person_url && <a className="button" href={store.person_url}>Find a person</a>}</Head>
-    {!store.groups.length && <p className="empty">There are no plugins in this app yet. Add one in the code: <code>Admin::new().plugin(Redirects::new())</code></p>}
+    {store.uploads && <UploadPart uploads={store.uploads} busy={state.busy} />}
+    {!store.groups.length && !store.uploads && <p className="empty">There are no plugins in this app yet. Add one in the code: <code>Admin::new().plugin(Redirects::new())</code></p>}
     {store.groups.map((group) => <section key={group.name}>
       <h2 className="group">{group.name}</h2>
       <ul className="plugins">
@@ -359,6 +386,17 @@ function Settings({ admin, state, plugin }: { admin: Admin; state: State; plugin
       <div>Until {version.when}, changed by {version.who}<p className="note">Differs in: {version.changes}</p></div>
       <form method="post" data-do="put-back" data-key={plugin.key}><button name="version" value={version.id} disabled={state.busy}>Put back</button></form>
     </div>)}
+    {plugin.uploaded && <>
+      <h2 className="group">Uploaded</h2>
+      <div className="card">
+        <p>Version {plugin.uploaded.version}, {plugin.uploaded.size}. {plugin.uploaded.who} said yes to it, {plugin.uploaded.when}.</p>
+        <p className="warn">Hive doesn&apos;t check plugins from others for security holes.</p>
+        <details><summary>Remove this plugin</summary>
+          <p>Its settings and everything it keeps are deleted too. This can&apos;t be undone.</p>
+          <form method="post" data-do="remove" data-key={plugin.key}><button className="danger" disabled={state.busy}>Remove</button></form>
+        </details>
+      </div>
+    </>}
   </>
 }
 

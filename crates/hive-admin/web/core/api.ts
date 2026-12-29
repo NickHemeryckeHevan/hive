@@ -22,13 +22,15 @@ export class Api {
   }
 
   async send<T>(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
+    // A file goes as it is; anything else as JSON.
+    const file = body instanceof Blob
     let answer: Response
     try {
       answer = await fetch(this.base + path, {
         method,
         signal,
-        headers: body === undefined ? {} : { 'content-type': 'application/json' },
-        body: body === undefined ? undefined : JSON.stringify(body),
+        headers: body === undefined ? {} : { 'content-type': file ? 'application/octet-stream' : 'application/json' },
+        body: body === undefined ? undefined : file ? body : JSON.stringify(body),
       })
     } catch (e) {
       if (signal?.aborted) throw e

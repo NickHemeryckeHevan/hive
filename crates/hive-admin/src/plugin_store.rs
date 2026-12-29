@@ -17,6 +17,34 @@ pub struct PluginData {
     /// Who changed what, the last change first. Never with values.
     #[serde(default)]
     pub log: Vec<PluginChange>,
+    /// Plugins that people uploaded, and uploads that wait for a yes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub uploaded: Vec<UploadedPlugin>,
+}
+
+/// A plugin that someone uploaded. The file itself is in the folder for uploads.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct UploadedPlugin {
+    pub key: String,
+    /// The SHA-256 of the file, which is also its name.
+    pub file: String,
+    /// In bytes.
+    pub size: u64,
+    /// When it was uploaded, in seconds since 1970, and by whom.
+    pub at: u64,
+    pub who: String,
+    /// `None`: it waits, and does nothing.
+    #[serde(default)]
+    pub approved: Option<Approval>,
+    /// What it says about itself (`plugin.json`).
+    pub manifest: serde_json::Value,
+}
+
+/// Someone looked at what a plugin asks for, and said yes.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Approval {
+    pub at: u64,
+    pub who: String,
 }
 
 /// One change, for the list of changes.
@@ -98,7 +126,7 @@ impl JsonFile {
         Self { path: path.into() }
     }
 
-    fn write(path: &std::path::Path, text: &[u8]) -> std::io::Result<()> {
+    pub(crate) fn write(path: &std::path::Path, text: &[u8]) -> std::io::Result<()> {
         use std::io::Write;
         let folder = path.parent().filter(|p| !p.as_os_str().is_empty());
         if let Some(folder) = folder {

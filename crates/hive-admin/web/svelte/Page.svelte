@@ -9,6 +9,7 @@
   import Items from './Items.svelte'
   import Messages from './Messages.svelte'
   import PluginHead from './PluginHead.svelte'
+  import UploadPart from './UploadPart.svelte'
 
   const { admin, now, screens }: { admin: Admin; now: State; screens: Record<string, OwnScreen> } = $props()
   const view = $derived(now.view)
@@ -52,6 +53,7 @@
 {:else if store}
   <Messages {now} />
   <div class="head"><h1>{title}</h1>{#if store.person_url}<a class="button" href={store.person_url}>Find a person</a>{/if}</div>
+  {#if store.uploads}<UploadPart uploads={store.uploads} busy={now.busy} />{/if}
   {#each store.groups as group (group.name)}
     <section>
       <h2 class="group">{group.name}</h2>
@@ -68,7 +70,7 @@
       </ul>
     </section>
   {:else}
-    <p class="empty">There are no plugins in this app yet. Add one in the code: <code>Admin::new().plugin(Redirects::new())</code></p>
+    {#if !store.uploads}<p class="empty">There are no plugins in this app yet. Add one in the code: <code>Admin::new().plugin(Redirects::new())</code></p>{/if}
   {/each}
   {#if store.log.length}
     <h2 class="group">Last changes</h2>
@@ -106,6 +108,17 @@
       <form method="post" data-do="put-back" data-key={plugin.key}><button name="version" value={version.id} disabled={now.busy}>Put back</button></form>
     </div>
   {/each}
+  {#if plugin.uploaded}
+    <h2 class="group">Uploaded</h2>
+    <div class="card">
+      <p>Version {plugin.uploaded.version}, {plugin.uploaded.size}. {plugin.uploaded.who} said yes to it, {plugin.uploaded.when}.</p>
+      <p class="warn">Hive doesn't check plugins from others for security holes.</p>
+      <details><summary>Remove this plugin</summary>
+        <p>Its settings and everything it keeps are deleted too. This can't be undone.</p>
+        <form method="post" data-do="remove" data-key={plugin.key}><button class="danger" disabled={now.busy}>Remove</button></form>
+      </details>
+    </div>
+  {/if}
 {:else if view.kind === 'person'}
   {@render crumb(`${admin.url}/_plugins/`, 'Plugins')}
   {@render head()}

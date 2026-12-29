@@ -464,7 +464,32 @@ impl Plugin for Newsletter {
   real, compare `Hive-Signature` with `sha256=` and the hexadecimal HMAC-SHA256, with your secret as
   the key, of the `Hive-Timestamp` header, a dot and the body; and refuse old timestamps.
 
-Plugins that others make, installed without building your program again, are a later step.
+#### Plugins that people upload
+
+With the feature `admin-uploads`, people with full rights can add a plugin in the panel, without
+building your program again:
+
+```rust
+Admin::new().uploads(Uploads::new("data/plugins")) // the folder for their files; in Docker on a volume
+```
+
+A plugin is one `.wasm` file. After the upload it does nothing: the panel first shows what it asks
+for, a line for each thing ("Sends data to api.example.com"), and someone has to say yes. That
+yes is for that one file. A new version waits again, with what is new marked, while the old one goes on.
+
+It runs in a sandbox, so it has no access to your files, your database, your other plugins or your
+network. It can hear events, answer addresses under `/_p/<key>/`, run jobs, send requests to the hosts it
+named, keep up to 1 MB, and show a screen in the panel. It can't put anything on the pages of your
+site; for that, make a plugin in your own code. What is too slow or too big is stopped.
+
+> **Plugins from others are not verified.** Nobody at Hive checks them for vulnerabilities. A hole or a bad
+> intention in one can leak what it sees, answer your visitors with something harmful, or cause trouble in your
+> app and on your frontend. You install them at your own risk; the panel says so too.
+
+The sandbox limits what a plugin can reach, not what it does with what you give it: one that hears
+your orders and may send data to its maker can send your orders there. So read what it asks for.
+
+To make one, see [`crates/hive-plugin`](crates/hive-plugin/README.md).
 
 ---
 
@@ -545,6 +570,7 @@ Plugins that others make, installed without building your program again, are a l
 | [`crates/hive-static`](crates/hive-static) | Static files, `send_from_directory` and `send_file` with ranges, ETag & path-traversal protection |
 | [`crates/hive-ws`](crates/hive-ws) | WebSocket routes |
 | [`crates/hive-admin`](crates/hive-admin) | Admin panel, only with the feature `admin` |
+| [`crates/hive-plugin`](crates/hive-plugin) | To make a plugin that people upload in the admin panel |
 | [`crates/hive-compress`](crates/hive-compress) | Brotli and gzip |
 | [`crates/hive-docs`](crates/hive-docs) | API docs page, OpenAPI and the TypeScript client |
 | [`crates/hive-db`](crates/hive-db) | SQLite and Postgres, only with the features `sqlite` and `postgres` |
@@ -553,6 +579,7 @@ Plugins that others make, installed without building your program again, are a l
 | [`crates/hive-cli`](crates/hive-cli) | Developer CLI (`hive new`, `hive run`, `hive routes`, `hive types`, `hive openapi`, `hive admin front`) |
 | [`examples/demo`](examples/demo) | Full demo app combining Blueprints, hooks, sessions, flash messages, MiniJinja templates, and static assets |
 | [`examples/admin`](examples/admin) | The admin panel with plugins, on made-up data; `admin-react`, `admin-vue`, `admin-svelte` and `admin-angular` are its other fronts |
+| [`examples/uploaded-plugin`](examples/uploaded-plugin) | A plugin to upload in that panel |
 
 ---
 

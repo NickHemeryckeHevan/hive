@@ -83,6 +83,7 @@ impl Kind {
                     "vue/Messages.vue",
                     "vue/Page.vue",
                     "vue/PluginHead.vue",
+                    "vue/UploadPart.vue",
                     "vue/index.ts",
                     "vue/start.ts",
                 ]);
@@ -99,6 +100,7 @@ impl Kind {
                     "svelte/Messages.svelte",
                     "svelte/Page.svelte",
                     "svelte/PluginHead.svelte",
+                    "svelte/UploadPart.svelte",
                     "svelte/index.ts",
                 ]);
                 files.push(("src/admin.ts", include_str!("../template/front/svelte.ts")));

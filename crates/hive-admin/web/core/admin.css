@@ -221,6 +221,15 @@ body.hive-admin, body:has(.hive-admin) { margin: 0; }
 .hive-admin .is-on .chip { background: var(--leaf); }
 .hive-admin .plugin p { margin: 0; }
 .hive-admin .needs { margin: 0; padding: 0 0 0 18px; color: var(--soft); font-size: 13px; }
+.hive-admin .plugin-head small { color: var(--soft); font-size: 14px; font-weight: 450; }
+.hive-admin .plugin h3 { margin: 6px 0 -4px; }
+.hive-admin .warn { margin: 0; padding: 10px 14px; border-left: 4px solid #b7791f; border-radius: 6px; background: #fdf6e7; color: #5c3d0b; }
+.hive-admin .warn + form { margin-top: 14px; }
+.hive-admin .asks { margin: 0; padding: 0 0 0 18px; }
+.hive-admin .asks li { margin: 4px 0; overflow-wrap: anywhere; }
+.hive-admin .asks .badge { background: var(--leaf); color: var(--ink); }
+.hive-admin summary { padding: 4px 0; font-weight: 600; cursor: pointer; }
+.hive-admin summary:focus-visible { border-radius: 4px; }
 .hive-admin .card.row { display: flex; align-items: center; gap: 12px 20px; margin-bottom: 10px; padding: 12px 20px; }
 .hive-admin .card.row > div { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .hive-admin .card.row :is(form, p) { margin: 0; }

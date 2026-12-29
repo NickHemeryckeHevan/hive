@@ -6,14 +6,15 @@ use std::time::{Duration, Instant};
 use hive_core::protect::{CspHosts, widen_csp};
 use hive_core::{
     App, Blueprint, Body, CompiledApp, HookContext, HttpError, IntoResponse, Method, OrAbort,
-    RateLimit, Reply, Request, Response, StatusCode, header, http, json, state, try_app,
+    PathParams, RateLimit, Reply, Request, Response, StatusCode, header, http, json, state,
+    try_app,
 };
 use serde::Serialize;
 use serde_json::Value;
 
 use crate::panel::Panel;
 use crate::plugin::{Consent, Ctx, Event, Settings, Tag, Widget};
-use crate::registry::{Active, Entry, reason};
+use crate::registry::{Active, reason};
 
 /// Where the public addresses of plugins are.
 const PUBLIC: &str = "/_p";
@@ -95,10 +96,6 @@ impl AdminHandle {
         }
     }
 
-    pub(crate) fn entry(&self, at: usize) -> &Entry {
-        &self.panel.plugins.entries[at]
-    }
-
     /// The name of the visitor, if they are logged in to the panel. Only in a request.
     pub async fn who(&self) -> Option<String> {
         self.panel.auth.person().await.map(|person| person.name)
@@ -122,7 +119,7 @@ fn is_ours(panel: &Panel, ctx: &HookContext) -> bool {
 
 pub(crate) fn register(mut app: App, panel: Arc<Panel>) -> App {
     let mut public = Blueprint::new("hive_plugins").url_prefix(PUBLIC);
-    for entry in &panel.plugins.entries {
+    for entry in panel.plugins.entries().iter() {
         for route in &entry.routes {
             let (key, path) = (entry.info.key.clone(), route.path.clone());
             let address = format!("/{key}/{path}");
@@ -149,7 +146,24 @@ pub(crate) fn register(mut app: App, panel: Arc<Panel>) -> App {
         async move { for_browser(&panel) }
     });
 
-    let has_jobs = panel.plugins.entries.iter().any(|e| !e.jobs.is_empty());
+    let public = match panel.plugins.can_grow() {
+        true => public.add_route(
+            "/<key>/<path:rest>",
+            vec![Method::GET, Method::POST],
+            "uploaded",
+            {
+                let panel = Arc::clone(&panel);
+                move |params: PathParams, req: Request| {
+                    let panel = Arc::clone(&panel);
+                    async move { uploaded_page(&panel, &params, req).await }
+                }
+            },
+        ),
+        false => public,
+    };
+
+    let has_jobs =
+        panel.plugins.can_grow() || panel.plugins.entries().iter().any(|e| !e.jobs.is_empty());
     let (load, before, after) = (Arc::clone(&panel), Arc::clone(&panel), Arc::clone(&panel));
     let app = app
         .register_blueprint(public)
@@ -181,7 +195,7 @@ pub(crate) fn register(mut app: App, panel: Arc<Panel>) -> App {
                 if active.is_empty() || is_ours(&panel, &ctx) {
                     return Ok(resp);
                 }
-                let resp = with_hosts(resp, &panel, &active);
+                let resp = with_hosts(resp, &active);
                 if !is_page(&ctx, &resp) {
                     return Ok(resp);
                 }
@@ -208,6 +222,17 @@ pub(crate) fn register(mut app: App, panel: Arc<Panel>) -> App {
     }
 }
 
+/// A public address of a plugin that came after the app started.
+async fn uploaded_page(panel: &Panel, params: &PathParams, req: Request) -> Reply {
+    let (key, path): (String, String) = (params.get("key")?, params.get("rest")?);
+    let active = panel.plugins.active();
+    // Those of the app itself have routes of their own, with their own limits.
+    let theirs = |p: &&Active| p.key == key && p.entry.uploaded;
+    let plugin = active.iter().find(theirs).or_404()?;
+    let ctx = admin().ctx(plugin, 0);
+    plugin.plugin.on_route(&ctx, &path, req).await
+}
+
 /// Start the jobs of plugins when it is their time, until the server stops.
 async fn keep_working(admin: AdminHandle) {
     let mut tick = tokio::time::interval(Duration::from_secs(1));
@@ -220,7 +245,7 @@ async fn keep_working(admin: AdminHandle) {
         for (plugin, job) in admin.panel.plugins.due(Instant::now()) {
             let admin = admin.clone();
             admin.app.clone().background(async move {
-                let task = &admin.entry(plugin.at).jobs[job];
+                let task = &plugin.entry.jobs[job];
                 task.run(&plugin, &admin.ctx(&plugin, 0)).await;
             });
         }
@@ -243,12 +268,10 @@ fn for_browser(panel: &Panel) -> Reply {
 }
 
 /// Open the policy of a page for the hosts that the plugins declared.
-fn with_hosts(resp: Response, panel: &Panel, active: &[Active]) -> Response {
+fn with_hosts(resp: Response, active: &[Active]) -> Response {
     let kind = resp.headers().get(header::CONTENT_TYPE);
     let is_html = kind.is_some_and(|v| v.as_bytes().starts_with(b"text/html"));
-    let hosts = active
-        .iter()
-        .flat_map(|p| &panel.plugins.entries[p.at].hosts);
+    let hosts = active.iter().flat_map(|p| &p.entry.hosts);
     let hosts: Vec<String> = hosts.map(|host| format!("https://{host}")).collect();
     if hosts.is_empty() || !is_html {
         return resp;

@@ -275,7 +275,8 @@ fn is_health_check(req: &HookContext) -> bool {
 }
 
 /// One home or office usually has a whole IPv6 /64, so count that as one visitor.
-fn visitor(ip: IpAddr) -> String {
+#[doc(hidden)]
+pub fn visitor(ip: IpAddr) -> String {
     match ip {
         IpAddr::V4(ip) => ip.to_string(),
         IpAddr::V6(ip) => format!("{:x?}", &ip.segments()[..4]),
@@ -297,14 +298,15 @@ fn warn_about_proxy(req: &HookContext) {
 
 /// For each visitor only one moment is kept: when all their turns are back. Every request moves
 /// it `per / max` further, and it may lie at most `per` ahead.
-struct Counter {
+#[doc(hidden)]
+pub struct Counter {
     step: Duration,
     per: Duration,
     seen: Mutex<HashMap<String, Instant>>,
 }
 
 impl Counter {
-    fn new(max: u32, per: Duration) -> Self {
+    pub fn new(max: u32, per: Duration) -> Self {
         Self {
             step: per / max,
             per,
@@ -313,7 +315,7 @@ impl Counter {
     }
 
     /// Use one turn, or `Err` with how long to wait.
-    fn take(&self, key: String, now: Instant) -> Result<(), Duration> {
+    pub fn take(&self, key: String, now: Instant) -> Result<(), Duration> {
         let mut seen = self.seen.lock().unwrap_or_else(|e| e.into_inner());
         if seen.len() >= 10_000 && seen.len() == seen.capacity() {
             seen.retain(|_, full| *full > now);

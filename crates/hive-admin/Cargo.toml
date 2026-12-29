@@ -7,11 +7,15 @@ repository.workspace = true
 description = "Opt-in admin panel for Hive, in the spirit of Django's"
 
 [features]
-# The plugin that sends events to an address of your choice.
-webhook = [
+# Requests to other servers, for plugins.
+outside = [
     "dep:bytes", "dep:http-body-util", "dep:hyper", "dep:hyper-util", "dep:rustls",
     "dep:rustls-native-certs", "dep:tokio-rustls",
 ]
+# The plugin that sends events to an address of your choice.
+webhook = ["outside"]
+# Plugins that people upload in the panel. They run in a sandbox (WebAssembly).
+uploads = ["outside", "dep:wasmi"]
 
 [dependencies]
 bytes = { workspace = true, optional = true }
@@ -34,7 +38,11 @@ tokio.workspace = true
 tokio-rustls = { workspace = true, optional = true }
 tracing.workspace = true
 uuid.workspace = true
+# `portable-dispatch`: a plain loop. The faster way needs an optimization of the compiler, and where that
+# is missing (such as a debug build) a busy plugin overflows the stack and takes the server down.
+wasmi = { version = "2", default-features = false, features = ["portable-dispatch", "std", "validate"], optional = true }
 
 [dev-dependencies]
-hive = { workspace = true, features = ["admin", "admin-webhook"] }
+hive = { workspace = true, features = ["admin", "admin-uploads", "admin-webhook"] }
 rcgen = { version = "0.14", default-features = false, features = ["ring", "crypto"] }
+wat = "1"

@@ -1,9 +1,10 @@
 // Uses the example panel in a real browser, the same way in every front:
 // node test/browser.mjs <front> [folder for screenshots]
-// Needs CHROMIUM (the browser), PANEL (the built hive-admin-demo) and optionally PORT.
+// Needs CHROMIUM (the browser), PANEL (the built hive-admin-demo), PLUGIN (the built
+// examples/uploaded-plugin) and optionally PORT.
 import { spawn } from 'node:child_process'
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, rmSync, statSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { chromium } from 'playwright-core'
@@ -18,7 +19,7 @@ async function start(file) {
   const server = spawn(process.env.PANEL, [front], {
     env: {
       PATH: process.env.PATH, HIVE_PORT: port, HIVE_SECRET_KEY: 'browser-test', HIVE_ADMIN_PASSWORD: 'leaf',
-      HIVE_ADMIN_PLUGINS_FILE: file, RUST_LOG: 'warn',
+      HIVE_ADMIN_PLUGINS_FILE: file, HIVE_ADMIN_UPLOADS: `${file}.uploads`, RUST_LOG: 'warn',
     },
     stdio: ['ignore', 'inherit', 'inherit'],
   })
@@ -196,6 +197,50 @@ async function use(browser, name, viewport, file) {
   assert.equal(statSync(file).mode & 0o777, 0o600)
   await menu('Deliveries')
   await page.getByText('Nothing sent yet.').waitFor()
+
+  // A plugin that someone uploads: nothing happens before they say yes.
+  const upload = async (buffer) => {
+    await menu('Plugins')
+    await page.getByText('Upload a plugin').click()
+    await page.getByLabel('File').setInputFiles({ name: 'signal.wasm', mimeType: 'application/wasm', buffer })
+    await button('Upload').click()
+  }
+  const signal = readFileSync(process.env.PLUGIN)
+  await upload(Buffer.from('not a plugin'))
+  await page.getByText('This is not a plugin').waitFor()
+  await upload(signal)
+  await page.getByRole('heading', { name: 'What it asks for' }).waitFor()
+  await page.getByText('Answers everyone at GET /_p/signal/today.json.').waitFor()
+  await page.getByText('Not checked by Hive.').waitFor()
+  assert.equal((await fetch(`${site}/_p/signal/today.json`)).status, 404)
+  await shot('upload')
+  await button('Yes, install it').click()
+  await notice('Order signal is installed.')
+  await field('Address').fill('https://chat.invalid/in')
+  await button('Save').click()
+  await notice('The settings of Order signal were saved.')
+  await page.getByRole('switch', { name: 'Order signal' }).click()
+  await notice('Order signal is on.')
+  assert.deepEqual(await (await fetch(`${site}/_p/signal/today.json`)).json(), { orders: 0 })
+  await shot('uploaded')
+  // A new version, that wants something else.
+  const text = signal.toString('latin1').replaceAll('"version": "1.0.0"', '"version": "2.0.0"').replaceAll('today.json', 'later.json')
+  await upload(Buffer.from(text, 'latin1'))
+  await page.getByText('In place of version 1.0.0.').waitFor()
+  assert.equal(await page.locator('.asks .badge').count(), 1)
+  await shot('update')
+  await button('No, throw it away').click()
+  await page.getByRole('heading', { name: 'What it asks for' }).waitFor({ state: 'detached' })
+  await menu('Orders per day')
+  await page.getByText('No orders yet.').waitFor()
+  await menu('Plugins')
+  await page.locator('.plugin', { hasText: 'Order signal' }).getByRole('link', { name: 'Settings' }).click()
+  await page.getByText('Remove this plugin').click()
+  await shot('remove')
+  await button('Remove').click()
+  await notice('Order signal is removed.')
+  assert.deepEqual(readdirSync(`${file}.uploads`), [])
+  await menu('Deliveries')
 
   // The menu stays folded, also after a reload.
   if (!phone) {

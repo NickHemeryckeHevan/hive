@@ -42,4 +42,15 @@
 </div>
 {% endfor %}
 {% endif %}
+{% if plugin.uploaded %}
+<h2 class="group">Uploaded</h2>
+<div class="card">
+  <p>Version {{ plugin.uploaded.version }}, {{ plugin.uploaded.size }}. {{ plugin.uploaded.who }} said yes to it, {{ plugin.uploaded.when }}.</p>
+  <p class="warn">Hive doesn't check plugins from others for security holes.</p>
+  <details><summary>Remove this plugin</summary>
+    <p>Its settings and everything it keeps are deleted too. This can't be undone.</p>
+    <form method="post" action="{{ plugin.url }}/_remove"><button class="danger">Remove</button></form>
+  </details>
+</div>
+{% endif %}
 {% endblock %}

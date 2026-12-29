@@ -1,0 +1,20 @@
+{
+  "hive": 1,
+  "key": "signal",
+  "name": "Order signal",
+  "version": "1.0.0",
+  "about": "Sends a message to a chat when a large order comes in, and counts orders per day.",
+  "group": "Shop",
+  "icon": "bell",
+  "settings": [
+    { "key": "url", "label": "Address", "kind": "text", "required": true, "help": "Of an incoming webhook, from https:// on" },
+    { "key": "above", "label": "Only orders above", "kind": "number", "default": "100", "min": 0 }
+  ],
+  "hosts": ["setting:url"],
+  "events": ["order.created"],
+  "sends": [{ "name": "signal.sent", "about": "A message about an order was sent" }],
+  "jobs": [{ "key": "tidy", "label": "Forget days older than a year", "every": 86400 }],
+  "routes": [{ "method": "GET", "path": "today.json", "per_minute": 30 }],
+  "screen": "Orders per day",
+  "try_out": true
+}

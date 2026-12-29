@@ -25,11 +25,18 @@ jobs:
     env:
       HIVE_TEST_POSTGRES: postgres://postgres:hive@127.0.0.1:5432/postgres
       HIVE_TEST_CLIENT: ${{ github.workspace }}/target/api.ts
+      HIVE_TEST_PLUGIN: ${{ github.workspace }}/examples/uploaded-plugin/target/wasm32-unknown-unknown/release/order_signal.wasm
     steps:
       - uses: actions/checkout@v4
-      - run: rustup toolchain install stable --profile minimal --component rustfmt,clippy && rustup default stable
+      - run: rustup toolchain install stable --profile minimal --component rustfmt,clippy --target wasm32-unknown-unknown && rustup default stable
       - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --all --check
+      # The plugin that the tests of the panel upload.
+      - run: |
+          cargo fmt --check
+          cargo test --locked
+          cargo build --release --target wasm32-unknown-unknown --locked
+        working-directory: examples/uploaded-plugin
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked
       # Each crate must also build without its optional parts.
@@ -37,6 +44,9 @@ jobs:
       - run: cargo check -p hive-core --no-default-features --locked
       - run: cargo check -p hive --no-default-features --features sqlite --locked
       - run: cargo check -p hive --no-default-features --features postgres,jobs --locked
+      - run: cargo check -p hive --no-default-features --features admin --locked
+      - run: cargo check -p hive --no-default-features --features admin-uploads --locked
+      - run: cargo check -p hive --no-default-features --features admin-webhook --locked
       # The TypeScript client that the tests wrote.
       - run: npx --yes --package typescript@5 tsc --noEmit --strict --target es2022 --lib es2022,dom,dom.iterable --module esnext --moduleResolution bundler target/api.ts
       # A new project must work as it is.

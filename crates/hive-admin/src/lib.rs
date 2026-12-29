@@ -28,6 +28,10 @@ mod cells;
 mod front;
 mod hooks;
 mod model;
+/// For plugins that send requests to other servers. This is not a stable part of Hive.
+#[cfg(feature = "outside")]
+#[doc(hidden)]
+pub mod outside;
 mod pages;
 mod panel;
 mod plugin;
@@ -36,6 +40,8 @@ pub mod plugins;
 mod registry;
 mod store;
 mod time;
+#[cfg(feature = "uploads")]
+mod uploads;
 
 use std::collections::HashSet;
 use std::future::Future;
@@ -55,9 +61,12 @@ pub use plugin::{
     Setting, Settings, Widget, Wrong,
 };
 pub use plugin_store::{
-    JsonFile, PluginChange, PluginData, PluginState, PluginStore, PluginVersion,
+    Approval, JsonFile, PluginChange, PluginData, PluginState, PluginStore, PluginVersion,
+    UploadedPlugin,
 };
 pub use store::{AdminStore, ListQuery, MemoryTable, Page};
+#[cfg(feature = "uploads")]
+pub use uploads::Uploads;
 
 /// Addresses inside the panel that a model can't have.
 const RESERVED: &[&str] = &["login", "logout", "admin.css"];
@@ -83,6 +92,8 @@ pub struct Admin {
     plugins: Vec<registry::Entry>,
     events: Vec<Event>,
     plugin_store: Option<Box<dyn plugin_store::AnyStore>>,
+    #[cfg(feature = "uploads")]
+    uploads: Option<Uploads>,
 }
 
 impl Default for Admin {
@@ -105,6 +116,8 @@ impl Admin {
             plugins: Vec::new(),
             events: Vec::new(),
             plugin_store: None,
+            #[cfg(feature = "uploads")]
+            uploads: None,
         }
     }
 
@@ -156,6 +169,14 @@ impl Admin {
     /// switches it on. See [`plugins`] for the ones that come with Hive.
     pub fn plugin(mut self, plugin: impl Plugin) -> Self {
         self.plugins.push(registry::Entry::new(plugin));
+        self
+    }
+
+    /// Let people with [full rights](Self::full_rights) upload plugins, which run in a sandbox.
+    /// See [`Uploads`].
+    #[cfg(feature = "uploads")]
+    pub fn uploads(mut self, uploads: Uploads) -> Self {
+        self.uploads = Some(uploads);
         self
     }
 
@@ -357,13 +378,28 @@ impl Component for Admin {
                  are left out"
             ));
         }
+        #[cfg(feature = "uploads")]
+        let library = self.uploads.map(|uploads| {
+            let models = self.models.iter().map(|m| m.slug.as_str());
+            let cells = self.cells.iter().map(|c| c.key.as_str());
+            let plugins = self.plugins.iter().map(|p| p.info.key.as_str());
+            let reserved = RESERVED.iter().copied().chain(["api", "browser"]);
+            let taken = models.chain(cells).chain(plugins).chain(reserved);
+            uploads::Library::new(uploads, taken.map(str::to_string).collect())
+        });
+        #[cfg_attr(not(feature = "uploads"), expect(unused_mut))]
+        let mut plugins = registry::Registry::new(self.plugins, self.events, store);
+        #[cfg(feature = "uploads")]
+        {
+            plugins.library = library;
+        }
         let panel = Arc::new(panel::Panel {
             title: self.title,
             url: url.clone(),
             per_page: self.per_page,
             models: self.models,
             own_cells: self.cells,
-            plugins: registry::Registry::new(self.plugins, self.events, store),
+            plugins,
             auth,
         });
         let blueprint = Blueprint::new("hive_admin").url_prefix(url);
@@ -387,7 +423,7 @@ impl Component for Admin {
         let app = app
             .state(hooks::Shared(Arc::clone(&panel)))
             .register_blueprint(blueprint);
-        match panel.plugins.entries.is_empty() {
+        match panel.plugins.entries().is_empty() && !panel.plugins.can_grow() {
             true => app,
             false => hooks::register(app, panel),
         }

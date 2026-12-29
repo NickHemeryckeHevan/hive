@@ -26,6 +26,13 @@ pub(crate) fn show(at: u64) -> String {
     format!("{year}-{month:02}-{:02} {hour:02}:{minute:02} UTC", day + 1)
 }
 
+/// `2026-12-29T10:12:30Z`
+#[cfg(feature = "uploads")]
+pub(crate) fn stamp(at: u64) -> String {
+    let shown = show(at);
+    format!("{}T{}:{:02}Z", &shown[..10], &shown[11..16], at % 60)
+}
+
 /// Whether this is a day that exists, as `2026-12-29`.
 pub(crate) fn is_date(text: &str) -> bool {
     let parts: Vec<&str> = text.split('-').collect();

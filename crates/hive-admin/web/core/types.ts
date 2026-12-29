@@ -91,6 +91,8 @@ export interface Plugin {
   screen_url: string | null
   inputs: Input[]
   problem: string | null
+  /** Only for one that people uploaded: `who` said yes to it. */
+  uploaded: { version: string; size: string; when: string; who: string } | null
 }
 
 export interface Job {
@@ -109,6 +111,32 @@ export interface Store {
   groups: { name: string; plugins: Plugin[] }[]
   person_url: string | null
   log: { when: string; who: string; what: string }[]
+  /** `null`: this app has no uploads. */
+  uploads: Uploads | null
+}
+
+export interface Uploads {
+  /** They do nothing until someone says yes. */
+  waiting: Upload[]
+  /** Someone said yes to these, but they can't be started. */
+  broken: { key: string; name: string; why: string }[]
+  /** How large a file may be, in words. */
+  most: string
+}
+
+export interface Upload {
+  id: string
+  key: string
+  name: string
+  version: string
+  about: string
+  icon: string
+  /** The version that is here now. */
+  replaces: string | null
+  size: string
+  who: string
+  when: string
+  asks: { text: string; new: boolean }[]
 }
 
 export interface Person {

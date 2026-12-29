@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use hive_core::{HttpError, Method, Reply, Request, Response};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::hooks::AdminHandle;
@@ -209,6 +209,8 @@ pub enum Need {
     LoadsInBrowser(String),
     /// It has public pages. Said by itself for a plugin with [`Plugin::routes`].
     PublicPages,
+    /// Anything else, as a sentence: "Works only with the Belgian post."
+    Other(String),
 }
 
 impl Need {
@@ -221,6 +223,7 @@ impl Need {
                 format!("Visitors' browsers load something from {host}.")
             }
             Self::PublicPages => "Has public addresses of its own.".to_string(),
+            Self::Other(sentence) => sentence.clone(),
         }
     }
 }
@@ -339,6 +342,15 @@ impl Event {
             name: name.into(),
             about: about.into(),
         }
+    }
+}
+
+/// Whether `order.created` is one of `order.created`, `order.*` or `*`.
+#[cfg(any(feature = "webhook", feature = "uploads"))]
+pub(crate) fn hears(wanted: &str, name: &str) -> bool {
+    match wanted.strip_suffix('*') {
+        Some(start) => name.starts_with(start),
+        None => name == wanted,
     }
 }
 
@@ -564,6 +576,11 @@ impl Setting {
 pub struct Settings(BTreeMap<String, String>);
 
 impl Settings {
+    #[cfg(feature = "uploads")]
+    pub(crate) fn all(&self) -> &BTreeMap<String, String> {
+        &self.0
+    }
+
     /// The text of a setting, `""` if it is empty.
     pub fn get(&self, key: &str) -> &str {
         self.0.get(key).map(String::as_str).unwrap_or_default()
@@ -709,7 +726,7 @@ pub struct Screen {
     pub(crate) blocks: Vec<Block>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
 pub(crate) enum Block {
     Text {

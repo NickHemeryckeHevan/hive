@@ -7,6 +7,6 @@ repository.workspace = true
 description = "The admin panel of Hive in all its fronts, on the same made-up data"
 
 [dependencies]
-hive = { workspace = true, features = ["admin-webhook"] }
+hive = { workspace = true, features = ["admin-uploads", "admin-webhook"] }
 serde.workspace = true
 tokio.workspace = true

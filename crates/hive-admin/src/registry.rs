@@ -90,6 +90,8 @@ pub(crate) struct Entry {
     pub routes: Vec<Route>,
     pub events: Vec<Event>,
     pub jobs: Vec<Task>,
+    /// It is not part of the app.
+    pub uploaded: bool,
 }
 
 /// A job, and how it is doing.
@@ -201,8 +203,7 @@ pub(crate) fn reason(err: &HttpError) -> &str {
 /// A plugin that is on and can work, with its settings and what follows from them.
 #[derive(Clone)]
 pub(crate) struct Active {
-    /// Its place in [`Registry::entries`].
-    pub at: usize,
+    pub entry: Arc<Entry>,
     pub key: String,
     pub plugin: Arc<dyn AnyPlugin>,
     pub settings: Arc<Settings>,
@@ -211,14 +212,17 @@ pub(crate) struct Active {
 }
 
 pub(crate) struct Registry {
-    pub entries: Vec<Entry>,
+    /// Those of the app itself, and then those that people uploaded.
+    pub(crate) entries: RwLock<Arc<Vec<Arc<Entry>>>>,
+    #[cfg(feature = "uploads")]
+    pub library: Option<crate::uploads::Library>,
     /// Events that the app itself declared.
     pub app_events: Vec<Event>,
-    store: Box<dyn AnyStore>,
+    pub(crate) store: Box<dyn AnyStore>,
     data: RwLock<Arc<PluginData>>,
     active: RwLock<Arc<Vec<Active>>>,
     /// Two people saving at once must not undo each other's change.
-    saving: tokio::sync::Mutex<()>,
+    pub(crate) saving: tokio::sync::Mutex<()>,
 }
 
 /// What someone wants to change about a plugin.
@@ -245,7 +249,9 @@ pub(crate) const NOT_YET: &str = "Not saved yet: look at the marked fields.";
 impl Registry {
     pub fn new(entries: Vec<Entry>, app_events: Vec<Event>, store: Box<dyn AnyStore>) -> Self {
         Self {
-            entries,
+            entries: RwLock::new(Arc::new(entries.into_iter().map(Arc::new).collect())),
+            #[cfg(feature = "uploads")]
+            library: None,
             app_events,
             store,
             data: RwLock::default(),
@@ -255,14 +261,32 @@ impl Registry {
     }
 
     pub async fn load(&self) -> Result<(), HttpError> {
-        if !self.entries.is_empty() {
-            self.keep(self.store.load().await?);
+        let data = self.store.load().await?;
+        #[cfg(feature = "uploads")]
+        if let Some(library) = &self.library {
+            let mut entries = Vec::clone(&self.entries());
+            entries.extend(library.start_all(&data).await);
+            *self.entries.write().unwrap_or_else(PoisonError::into_inner) = Arc::new(entries);
         }
+        self.keep(data);
         Ok(())
     }
 
-    pub fn entry(&self, key: &str) -> Option<&Entry> {
-        self.entries.iter().find(|e| e.info.key == key)
+    /// Whether people can add plugins while the app runs.
+    pub fn can_grow(&self) -> bool {
+        #[cfg(feature = "uploads")]
+        return self.library.is_some();
+        #[cfg(not(feature = "uploads"))]
+        false
+    }
+
+    pub fn entries(&self) -> Arc<Vec<Arc<Entry>>> {
+        Arc::clone(&self.entries.read().unwrap_or_else(PoisonError::into_inner))
+    }
+
+    pub fn entry(&self, key: &str) -> Option<Arc<Entry>> {
+        let entries = self.entries();
+        entries.iter().find(|e| e.info.key == key).cloned()
     }
 
     pub fn data(&self) -> Arc<PluginData> {
@@ -278,9 +302,9 @@ impl Registry {
         Arc::clone(&self.active.read().unwrap_or_else(PoisonError::into_inner))
     }
 
-    fn keep(&self, data: PluginData) {
+    pub(crate) fn keep(&self, data: PluginData) {
         let mut active = Vec::new();
-        for (at, entry) in self.entries.iter().enumerate() {
+        for entry in self.entries().iter() {
             let state = data.plugins.get(&entry.info.key).filter(|s| s.on);
             let Some(state) = state else {
                 entry.jobs.iter().for_each(Task::rest);
@@ -292,7 +316,7 @@ impl Registry {
                 entry.jobs.iter().for_each(Task::rest);
                 continue;
             }
-            active.push(entry.activate(at, settings));
+            active.push(entry.activate(settings));
         }
         *self.data.write().unwrap_or_else(PoisonError::into_inner) = Arc::new(data);
         *self.active.write().unwrap_or_else(PoisonError::into_inner) = Arc::new(active);
@@ -302,11 +326,11 @@ impl Registry {
     pub fn due(&self, now: Instant) -> Vec<(Active, usize)> {
         let active = self.active();
         let all = active.iter().flat_map(|plugin| {
-            let jobs = &self.entries[plugin.at].jobs;
-            (0..jobs.len()).map(move |job| (plugin, job))
+            let jobs = 0..plugin.entry.jobs.len();
+            jobs.map(move |job| (plugin, job))
         });
         all.enumerate()
-            .filter(|(order, (plugin, job))| self.entries[plugin.at].jobs[*job].is_due(now, *order))
+            .filter(|(order, (plugin, job))| plugin.entry.jobs[*job].is_due(now, *order))
             .map(|(_, (plugin, job))| (plugin.clone(), job))
             .collect()
     }
@@ -329,7 +353,8 @@ impl Registry {
 
     pub fn warnings(&self) -> usize {
         let data = self.data();
-        let states = self.entries.iter().filter_map(|entry| {
+        let entries = self.entries();
+        let states = entries.iter().filter_map(|entry| {
             let state = data.plugins.get(&entry.info.key)?;
             self.warning(entry, state)
         });
@@ -427,6 +452,11 @@ impl Registry {
         let _one_at_a_time = self.saving.lock().await;
         let mut data = PluginData::clone(&self.data());
         data.note(who, "", what);
+        self.keep_saved(data).await
+    }
+
+    /// Save something that changes nothing about which plugins work.
+    pub(crate) async fn keep_saved(&self, data: PluginData) -> Result<(), HttpError> {
         self.store.save(&data).await?;
         *self.data.write().unwrap_or_else(PoisonError::into_inner) = Arc::new(data);
         Ok(())
@@ -434,7 +464,7 @@ impl Registry {
 }
 
 impl PluginData {
-    fn note(&mut self, who: &str, plugin: &str, what: &str) {
+    pub(crate) fn note(&mut self, who: &str, plugin: &str, what: &str) {
         let line = PluginChange {
             at: time::now(),
             who: who.to_string(),
@@ -474,10 +504,11 @@ impl Entry {
             events: plugin.events(),
             jobs: plugin.jobs().into_iter().map(Task::new).collect(),
             plugin: Arc::new(plugin),
+            uploaded: false,
         }
     }
 
-    fn activate(&self, at: usize, settings: Settings) -> Active {
+    fn activate(self: &Arc<Self>, settings: Settings) -> Active {
         let key = &self.info.key;
         let tags = quietly(key, || {
             let mut head = Head::default();
@@ -497,7 +528,7 @@ impl Entry {
             fine
         });
         Active {
-            at,
+            entry: Arc::clone(self),
             key: key.clone(),
             plugin: Arc::clone(&self.plugin),
             tags: Arc::new(tags),

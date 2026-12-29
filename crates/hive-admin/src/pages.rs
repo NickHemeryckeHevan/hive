@@ -282,6 +282,21 @@ impl Pages {
         }
     }
 
+    /// Back to the store, with how it went.
+    #[cfg(feature = "uploads")]
+    async fn uploaded(&self, who: &Person, did: Result<String, HttpError>) -> Reply {
+        match did {
+            Ok(notice) => self.done(notice, self.panel.store_url()),
+            Err(err) if err.status.is_client_error() => {
+                let mut store = self.panel.store(who)?;
+                store.problem = Some(err.message);
+                let page = self.render("plugins.html", Some(who), store).await?;
+                Ok(page.with_status(err.status))
+            }
+            Err(err) => Err(err),
+        }
+    }
+
     async fn plugin(&self, who: &Person, view: PluginView) -> Reply {
         let failed = view.problem.is_some();
         let store_url = self.panel.store_url();
@@ -435,6 +450,55 @@ pub(crate) fn add_routes(blueprint: Blueprint, panel: &Arc<Panel>) -> Result<Blu
         let store = pages.panel.store(&who)?;
         pages.render("plugins.html", Some(&who), store).await
     });
+    #[cfg(feature = "uploads")]
+    let bp = page!(
+        bp,
+        "/_plugins/_upload",
+        [POST],
+        "upload",
+        |pages, who, _p, req| {
+            pages.panel.needs_full(&who)?;
+            let files = hive_core::Files::from_request(req).await?;
+            let file = files.get("file").map(|f| f.bytes().clone());
+            let did = pages.panel.upload(&who.name, file.unwrap_or_default());
+            pages.uploaded(&who, did.await).await
+        }
+    );
+    #[cfg(feature = "uploads")]
+    let bp = page!(
+        bp,
+        "/_plugins/_upload/<id>",
+        [POST],
+        "upload_answer",
+        |pages, who, p, req| {
+            let panel = &pages.panel;
+            panel.needs_full(&who)?;
+            let id: String = p.get("id")?;
+            let form = read_form(req).await?.unwrap_or_default();
+            if first(&form, "yes") == Some("true") {
+                return match panel.approve(&who.name, &id).await {
+                    Ok((notice, key)) => pages.done(notice, panel.plugin_url(&key)),
+                    Err(err) => pages.uploaded(&who, Err(err)).await,
+                };
+            }
+            pages
+                .uploaded(&who, panel.refuse(&who.name, &id).await)
+                .await
+        }
+    );
+    #[cfg(feature = "uploads")]
+    let bp = page!(
+        bp,
+        "/_plugins/<key>/_remove",
+        [POST],
+        "remove",
+        |pages, who, p, _r| {
+            pages.panel.needs_full(&who)?;
+            let key: String = p.get("key")?;
+            let did = pages.panel.remove(&who.name, &key).await;
+            pages.uploaded(&who, did).await
+        }
+    );
     let bp = page!(
         bp,
         "/_plugins/<key>",

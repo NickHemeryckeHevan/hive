@@ -3,6 +3,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::future::Future;
+use std::sync::Arc;
 use std::time::Duration;
 
 use hive_core::{HttpError, Method, OrAbort, PathParams, abort, is_cross_origin, json, request};
@@ -167,6 +168,63 @@ pub(crate) struct Store {
     pub person_url: Option<String>,
     /// The last changes.
     pub log: Vec<LogLine>,
+    /// People can add plugins of their own.
+    pub uploads: Option<UploadsView>,
+    /// What went wrong with an upload.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub problem: Option<String>,
+}
+
+#[derive(Serialize)]
+pub(crate) struct UploadsView {
+    /// These do nothing until someone says yes.
+    pub waiting: Vec<WaitingView>,
+    /// Someone said yes to these, but they can't be started.
+    pub broken: Vec<BrokenView>,
+    /// How large a file may be, in words.
+    pub most: String,
+}
+
+#[derive(Serialize)]
+pub(crate) struct WaitingView {
+    /// Of this exact file.
+    pub id: String,
+    pub key: String,
+    pub name: String,
+    pub version: String,
+    pub about: String,
+    pub icon: String,
+    /// The version that is here now.
+    pub replaces: Option<String>,
+    pub size: String,
+    pub who: String,
+    pub when: String,
+    /// What it asks for, in sentences.
+    pub asks: Vec<Ask>,
+}
+
+#[derive(Serialize)]
+pub(crate) struct Ask {
+    pub text: String,
+    /// The version that is here now doesn't ask this.
+    pub new: bool,
+}
+
+#[derive(Serialize)]
+pub(crate) struct BrokenView {
+    pub key: String,
+    pub name: String,
+    pub why: String,
+}
+
+/// Where an uploaded plugin comes from.
+#[derive(Serialize)]
+pub(crate) struct UploadedView {
+    pub version: String,
+    pub size: String,
+    /// When someone said yes to it, and who.
+    pub when: String,
+    pub who: String,
 }
 
 #[derive(Serialize)]
@@ -203,6 +261,8 @@ pub(crate) struct PluginView {
     pub screen_url: Option<String>,
     pub inputs: Vec<Input>,
     pub problem: Option<String>,
+    /// Only for one that people uploaded.
+    pub uploaded: Option<UploadedView>,
 }
 
 #[derive(Serialize)]
@@ -369,9 +429,7 @@ impl Panel {
             ));
         }
         for active in self.plugins.active().iter() {
-            let Some(Entry { info, .. }) = self.plugins.entry(&active.key) else {
-                continue;
-            };
+            let info = &active.entry.info;
             if let Some(label) = &info.screen {
                 let url = self.screen_url(&info.key);
                 let kind = CellKind::Plugin;
@@ -390,7 +448,13 @@ impl Panel {
             )),
             who.full.then(|| {
                 let url = self.store_url();
-                let warnings = Some(self.plugins.warnings()).filter(|n| *n > 0);
+                let count = self.plugins.warnings();
+                #[cfg(feature = "uploads")]
+                let count = count
+                    + self
+                        .uploads()
+                        .map_or(0, |u| u.waiting.len() + u.broken.len());
+                let warnings = Some(count).filter(|n| *n > 0);
                 CellView {
                     waiting: warnings,
                     ..plain("_plugins", CellKind::Store, "Plugins", url, "plus", "")
@@ -733,7 +797,7 @@ impl Panel {
     pub fn store(&self, who: &Person) -> Result<Store, HttpError> {
         self.needs_full(who)?;
         let mut groups: Vec<StoreGroup> = Vec::new();
-        for entry in &self.plugins.entries {
+        for entry in self.plugins.entries().iter() {
             let view = self.plugin_view(entry, None);
             match groups.iter_mut().find(|g| g.name == entry.info.group) {
                 Some(group) => group.plugins.push(view),
@@ -756,12 +820,17 @@ impl Panel {
             groups,
             person_url: self.keeps_people().then(|| format!("{}/_person", self.url)),
             log: log.collect(),
+            #[cfg(feature = "uploads")]
+            uploads: self.uploads(),
+            #[cfg(not(feature = "uploads"))]
+            uploads: None,
+            problem: None,
         })
     }
 
     pub fn plugin(&self, who: &Person, key: &str) -> Result<PluginView, HttpError> {
         self.needs_full(who)?;
-        Ok(self.plugin_view(self.plugins.entry(key).or_404()?, None))
+        Ok(self.plugin_view(&*self.plugins.entry(key).or_404()?, None))
     }
 
     /// `refused`: what someone just filled in, and what was wrong with it.
@@ -850,6 +919,10 @@ impl Panel {
             screen_url: (works && info.screen.is_some()).then(|| self.screen_url(&info.key)),
             inputs,
             problem,
+            #[cfg(feature = "uploads")]
+            uploaded: self.uploaded(&info.key),
+            #[cfg(not(feature = "uploads"))]
+            uploaded: None,
         }
     }
 
@@ -863,11 +936,11 @@ impl Panel {
         let entry = self.plugins.entry(key).or_404()?;
         let (on, name) = (change.on, &entry.info.name);
         let put_back = change.put_back.is_some();
-        match self.plugins.change(&who.name, entry, change.clone()).await {
+        match self.plugins.change(&who.name, &entry, change.clone()).await {
             Ok(()) => {}
             Err(Refused::Failed(err)) => return Err(err),
             Err(Refused::Invalid(problem, errors)) => {
-                let view = self.plugin_view(entry, Some((&change, problem, errors)));
+                let view = self.plugin_view(&entry, Some((&change, problem, errors)));
                 return Ok(Saved::Again(view));
             }
         }
@@ -888,26 +961,21 @@ impl Panel {
     pub async fn run_job(&self, who: &Person, key: &str, job: &str) -> Result<String, HttpError> {
         self.needs_full(who)?;
         let plugin = self.running(key)?;
-        self.plugins.entries[plugin.at].task(job)?;
+        let label = plugin.entry.task(job)?.job.label.clone();
         let (tell, told) = tokio::sync::oneshot::channel();
         let (admin, name) = (admin(), job.to_string());
         admin.app.clone().background(async move {
-            let entry = admin.entry(plugin.at);
-            let ran = match entry.task(&name) {
+            let ran = match plugin.entry.task(&name) {
                 Ok(task) => task.run(&plugin, &admin.ctx(&plugin, 0)).await,
                 Err(_) => None,
             };
             let _ = tell.send(ran);
         });
-        let label = &self.plugins.entries[self.running(key)?.at]
-            .task(job)?
-            .job
-            .label;
         match tokio::time::timeout(PATIENCE, told).await {
             Err(_) => Ok(format!("{label}: still running. Look again later.")),
             Ok(Err(_)) => Err(HttpError::internal("the job was dropped")),
             Ok(Ok(None)) => Err(abort(409, format!("{label}: it runs already."))),
-            Ok(Ok(Some(run))) if run.ok => Ok(said(label, &run.said)),
+            Ok(Ok(Some(run))) if run.ok => Ok(said(&label, &run.said)),
             Ok(Ok(Some(run))) => Err(abort(422, format!("{label} went wrong: {}", run.said))),
         }
     }
@@ -935,8 +1003,8 @@ impl Panel {
 
     /// Whether there is a plugin that may keep something about people.
     fn keeps_people(&self) -> bool {
-        let mut needs = self.plugins.entries.iter().flat_map(|e| &e.needs);
-        needs.any(|need| *need == Need::ReadsPeople)
+        let entries = self.plugins.entries();
+        entries.iter().any(|e| e.needs.contains(&Need::ReadsPeople))
     }
 
     /// Ask every plugin what it keeps about someone; also those that are off.
@@ -986,7 +1054,7 @@ impl Panel {
         for (entry, ctx) in self.people_plugins() {
             let name = &entry.info.name;
             match in_time(name, entry.plugin.erase_person(&ctx, email)).await {
-                None => failed.push(name.as_str()),
+                None => failed.push(name.clone()),
                 Some(erased) => count += erased,
             }
         }
@@ -1006,18 +1074,21 @@ impl Panel {
         }
     }
 
-    fn people_plugins(&self) -> impl Iterator<Item = (&Entry, crate::Ctx)> {
-        let reads = |entry: &&Entry| entry.needs.contains(&Need::ReadsPeople);
-        self.plugins.entries.iter().filter(reads).map(|entry| {
+    fn people_plugins(&self) -> Vec<(Arc<Entry>, crate::Ctx)> {
+        let entries = self.plugins.entries();
+        let reads = |entry: &&Arc<Entry>| entry.needs.contains(&Need::ReadsPeople);
+        let asked = entries.iter().filter(reads).map(|entry| {
             let key = &entry.info.key;
             let settings = entry.settings(&self.plugins.state(key));
-            (entry, admin().ctx_of(key, settings))
-        })
+            (Arc::clone(entry), admin().ctx_of(key, settings))
+        });
+        asked.collect()
     }
 
     /// The events that can happen: of the app, and of plugins.
     pub fn events(&self) -> Vec<Event> {
-        let plugins = self.plugins.entries.iter().flat_map(|e| &e.events);
+        let entries = self.plugins.entries();
+        let plugins = entries.iter().flat_map(|e| &e.events);
         self.plugins
             .app_events
             .iter()
@@ -1029,7 +1100,7 @@ impl Panel {
     /// What the own screen of a plugin shows.
     pub async fn screen(&self, key: &str) -> Result<ScreenView, HttpError> {
         let plugin = self.running(key)?;
-        let label = self.plugins.entries[plugin.at].info.screen.clone();
+        let label = plugin.entry.info.screen.clone();
         Ok(ScreenView {
             key: key.to_string(),
             label: label.or_404()?,

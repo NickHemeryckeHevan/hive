@@ -1,45 +1,7 @@
 use std::sync::Arc;
 
-use rustls::pki_types::PrivateKeyDer;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::TcpListener;
-
 use super::*;
-
-#[test]
-fn addresses() {
-    for ok in [
-        "https://example.com/hook?key=1",
-        "https://example.com:8443",
-        "https://1.1.1.1/",
-        "https://[2606:4700::1111]/x",
-    ] {
-        assert!(address(ok, true).is_ok(), "{ok}");
-    }
-    for no in [
-        "",
-        "example.com",
-        "http://example.com/",
-        "https://me:pw@example.com/",
-        "https://localhost/",
-        "https://127.0.0.1/",
-        "https://10.1.2.3/",
-        "https://172.20.0.1/",
-        "https://192.168.0.10/",
-        "https://169.254.169.254/latest/meta-data",
-        "https://100.64.0.1/",
-        "https://0.0.0.0/",
-        "https://[::1]/",
-        "https://[fd00::1]/",
-        "https://[fe80::1]/",
-        "https://[::ffff:127.0.0.1]/",
-        "https://[::ffff:c0a8:1]/",
-        "https://[64:ff9b::7f00:1]/",
-        "https://[2002:7f00:1::]/",
-    ] {
-        assert!(address(no, true).is_err(), "{no}");
-    }
-}
+use crate::outside::tests::server;
 
 #[test]
 fn chosen_events() {
@@ -58,48 +20,15 @@ fn signatures() {
     );
 }
 
-/// A server with a certificate of its own, that answers each request with the next of `answers`.
-/// Gives its address, the plugin that trusts it, and what it received.
+/// A server as in [`server`], and the plugin that trusts it.
 async fn receiver(answers: Vec<&'static str>) -> (String, Webhook, Arc<Mutex<Vec<String>>>) {
-    let made = rcgen::generate_simple_self_signed(["localhost".to_string()]).unwrap();
-    let key = PrivateKeyDer::Pkcs8(made.signing_key.serialize_der().into());
-    let config = rustls::ServerConfig::builder_with_provider(provider())
-        .with_safe_default_protocol_versions()
-        .unwrap()
-        .with_no_client_auth()
-        .with_single_cert(vec![made.cert.der().clone()], key)
-        .unwrap();
-    let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(config));
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let port = listener.local_addr().unwrap().port();
-    let received = Arc::new(Mutex::new(Vec::new()));
-    let log = Arc::clone(&received);
-    tokio::spawn(async move {
-        for answer in answers {
-            let (stream, _) = listener.accept().await.unwrap();
-            let mut stream = acceptor.accept(stream).await.unwrap();
-            let mut raw = Vec::new();
-            // The body is JSON and the last thing sent.
-            while !raw.ends_with(b"}") {
-                let mut part = [0; 4096];
-                let n = stream.read(&mut part).await.unwrap();
-                raw.extend_from_slice(&part[..n]);
-            }
-            log.lock().unwrap().push(String::from_utf8(raw).unwrap());
-            stream.write_all(answer.as_bytes()).await.unwrap();
-            let _ = stream.shutdown().await;
-        }
-    });
-
-    let mut roots = RootCertStore::empty();
-    roots.add(made.cert.der().clone()).unwrap();
+    let (address, outside, received) = server(answers).await;
     let hook = Webhook {
-        tls: OnceLock::from(connector(roots)),
-        only_public: false,
+        outside,
         pauses: [Duration::from_millis(5); 2],
         ..Webhook::new()
     };
-    (format!("https://localhost:{port}/hook"), hook, received)
+    (format!("{address}/hook"), hook, received)
 }
 
 fn settings(url: &str) -> Settings {
@@ -188,9 +117,9 @@ async fn redirects_and_private_addresses_are_refused() {
     );
 
     // A name that leads to this machine is found out when it is looked up.
-    hook.only_public = true;
+    hook.outside.only_public = true;
     let uri: Uri = url.parse().unwrap();
-    let problem = hook.post(&uri, &[], Bytes::new()).await.err().unwrap();
+    let problem = hook.try_once(&uri, &[], Bytes::new()).await.err().unwrap();
     assert!(problem.text.contains("private") && !problem.again);
     assert_eq!(received.lock().unwrap().len(), 1);
 }

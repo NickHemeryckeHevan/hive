@@ -2,6 +2,33 @@
 {% block title %}Plugins · {{ panel }}{% endblock %}
 {% block main %}
 <div class="head"><h1>Plugins</h1>{% if person_url %}<a class="button" href="{{ person_url }}">Find a person</a>{% endif %}</div>
+{% if problem %}<p class="problem" role="alert">{{ problem }}</p>{% endif %}
+{% if uploads %}
+<details class="card"{% if problem %} open{% endif %}>
+  <summary>Upload a plugin</summary>
+  <p>A <code>.wasm</code> file of at most {{ uploads.most }}. First you see what it asks for; it does nothing until you say yes.</p>
+  <p class="warn">Hive doesn't check plugins from others for security holes. Installing one is at your own risk.</p>
+  <form method="post" action="{{ base }}/_plugins/_upload" enctype="multipart/form-data">
+    <div class="field"><label for="file">File</label><input id="file" type="file" name="file" accept=".wasm" required></div>
+    <button class="main">Upload</button>
+  </form>
+</details>
+{% for new in uploads.waiting %}
+<section class="card plugin" aria-labelledby="u-{{ new.id }}">
+  <div class="plugin-head"><span class="chip">{{ icon(new.icon) }}</span><h2 id="u-{{ new.id }}">{{ new.name }} <small>{{ new.version }}</small></h2></div>
+  <p class="note">Uploaded by {{ new.who }}, {{ new.when }}, {{ new.size }}.{% if new.replaces %} In place of version {{ new.replaces }}.{% endif %}</p>
+  <p>{{ new.about }}</p>
+  <h3>What it asks for</h3>
+  <ul class="asks">{% for ask in new.asks %}<li>{% if ask.new %}<b class="badge">New</b> {% endif %}{{ ask.text }}</li>{% else %}<li>Nothing special.</li>{% endfor %}</ul>
+  <p class="warn"><b>Not checked by Hive.</b> Nobody looked at this plugin for security holes. A mistake in it, or a bad intention, can leak what it sees or harm your site and your visitors. Only say yes if you know and trust its maker.</p>
+  <form method="post" action="{{ base }}/_plugins/_upload/{{ new.id }}" class="actions"><button class="main" name="yes" value="true">Yes, install it</button> <button name="yes" value="false">No, throw it away</button></form>
+</section>
+{% endfor %}
+{% for one in uploads.broken %}
+<div class="card row"><div><b>{{ one.name }}</b> does not work.<p class="note bad">{{ one.why }}</p></div>
+  <form method="post" action="{{ base }}/_plugins/{{ one.key }}/_remove"><button class="danger">Remove</button></form></div>
+{% endfor %}
+{% endif %}
 {% for group in groups %}
 <h2 class="group">{{ group.name }}</h2>
 <ul class="plugins">
@@ -21,7 +48,7 @@
 {% endfor %}
 </ul>
 {% else %}
-<p class="empty">There are no plugins in this app yet. Add one in the code: <code>Admin::new().plugin(Redirects::new())</code></p>
+{% if not uploads %}<p class="empty">There are no plugins in this app yet. Add one in the code: <code>Admin::new().plugin(Redirects::new())</code></p>{% endif %}
 {% endfor %}
 {% if log %}
 <h2 class="group">Last changes</h2>

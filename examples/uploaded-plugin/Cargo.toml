@@ -1,0 +1,24 @@
+[package]
+name = "order-signal"
+version = "1.0.0"
+edition = "2024"
+license = "MIT"
+publish = false
+description = "An example of a plugin that people upload in the admin panel"
+
+[lib]
+# The first is the file to upload, the second is for the tests.
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+# In your own project: hive-plugin = { git = "https://github.com/NickHemeryckeHevan/hive" }
+hive-plugin = { path = "../../crates/hive-plugin" }
+
+[profile.release]
+opt-level = "s"
+lto = true
+panic = "abort"
+strip = "debuginfo"
+
+# It is not a part of the app, so it is also not a part of the workspace.
+[workspace]

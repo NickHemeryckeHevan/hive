@@ -13,6 +13,9 @@
   warnings, public addresses, events and a search for what is kept about a person (`Admin::plugin`,
   `Plugin`). Hive brings `Redirects`, `Maintenance` and, with the feature `admin-webhook`, `Webhook`.
   `Admin::full_rights` says who may change them.
+- **Plugins that people upload** (feature `admin-uploads`, `Admin::uploads`): a `.wasm` file that runs in a
+  sandbox, and only after someone with full rights saw what it asks for and said yes. The new crate
+  `hive-plugin` is for making one; `examples/uploaded-plugin` is an example.
 - The pages of the panel have a stricter `Content-Security-Policy`.
 
 ## 0.1.0 (2026-12-29)

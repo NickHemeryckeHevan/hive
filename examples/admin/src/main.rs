@@ -8,7 +8,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use hive::hive_admin::plugins::{Maintenance, Redirects, Webhook};
-use hive::hive_admin::{Cell, Head, Plugin, PluginInfo, Setting, Settings};
+use hive::hive_admin::{Cell, Head, Plugin, PluginInfo, Setting, Settings, Uploads};
 use hive::prelude::*;
 use serde::{Deserialize, Serialize};
 
@@ -154,7 +154,7 @@ fn sale(id: i64, customer: &str, status: &str, total: f64, ordered_on: &str) -> 
     }
 }
 
-fn panel(front: Front, orders: Orders) -> Admin {
+fn panel(front: Front, orders: Orders, uploads: Uploads) -> Admin {
     let product = |id, name: &str, price, stock| Product {
         id,
         name: name.into(),
@@ -225,6 +225,8 @@ fn panel(front: Front, orders: Orders) -> Admin {
         .plugin(Maintenance::new())
         .plugin(Verification)
         .plugin(Webhook::new())
+        // `examples/uploaded-plugin` is one to try.
+        .uploads(uploads)
         .event("order.created", "Someone placed an order")
 }
 
@@ -246,11 +248,13 @@ fn app(front: Front, config: Config) -> App {
         let day = format!("2026-12-{:02}", id + 4);
         sale(id, name, status, 7.5 * id as f64, &day)
     })));
+    let folder = config.get("ADMIN_UPLOADS").and_then(|v| v.as_str());
+    let uploads = Uploads::new(folder.unwrap_or("data/plugins"));
     App::new()
         .config(config)
         .state(Orders::clone(&orders))
         .with(SessionConfig::default())
-        .with(panel(front, orders))
+        .with(panel(front, orders, uploads))
 }
 
 #[tokio::main]
@@ -280,7 +284,8 @@ mod tests {
         let config = Config::new()
             .set("SECRET_KEY", "test")
             .set("ADMIN_PASSWORD", "test")
-            .set("ADMIN_PLUGINS_FILE", "/nonexistent/plugins.json");
+            .set("ADMIN_PLUGINS_FILE", "/nonexistent/plugins.json")
+            .set("ADMIN_UPLOADS", "/nonexistent/plugins");
         let c = TestClient::from_app(app(Front::Static, config));
         c.post("/order")
             .form(&[("customer", "Nadia")])

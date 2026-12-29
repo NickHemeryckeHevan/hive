@@ -10,6 +10,7 @@ import FindPerson from './FindPerson.vue'
 import Items from './Items.vue'
 import Messages from './Messages.vue'
 import PluginHead from './PluginHead.vue'
+import UploadPart from './UploadPart.vue'
 
 const props = defineProps<{ admin: Admin; state: State; screens: Record<string, Component> }>()
 const view = computed(() => props.state.view)
@@ -50,7 +51,8 @@ const title = computed(() => titleOf(props.state))
   <template v-else-if="view.kind === 'plugins'">
     <Messages :state="state" />
     <div class="head"><h1>{{ title }}</h1><a v-if="view.store.person_url" class="button" :href="view.store.person_url">Find a person</a></div>
-    <p v-if="!view.store.groups.length" class="empty">There are no plugins in this app yet. Add one in the code: <code>Admin::new().plugin(Redirects::new())</code></p>
+    <UploadPart v-if="view.store.uploads" :uploads="view.store.uploads" :busy="state.busy" />
+    <p v-else-if="!view.store.groups.length" class="empty">There are no plugins in this app yet. Add one in the code: <code>Admin::new().plugin(Redirects::new())</code></p>
     <section v-for="group in view.store.groups" :key="group.name">
       <h2 class="group">{{ group.name }}</h2>
       <ul class="plugins">
@@ -93,6 +95,17 @@ const title = computed(() => titleOf(props.state))
       <div>Until {{ version.when }}, changed by {{ version.who }}<p class="note">Differs in: {{ version.changes }}</p></div>
       <form method="post" data-do="put-back" :data-key="view.plugin.key"><button name="version" :value="version.id" :disabled="state.busy">Put back</button></form>
     </div>
+    <template v-if="view.plugin.uploaded">
+      <h2 class="group">Uploaded</h2>
+      <div class="card">
+        <p>Version {{ view.plugin.uploaded.version }}, {{ view.plugin.uploaded.size }}. {{ view.plugin.uploaded.who }} said yes to it, {{ view.plugin.uploaded.when }}.</p>
+        <p class="warn">Hive doesn't check plugins from others for security holes.</p>
+        <details><summary>Remove this plugin</summary>
+          <p>Its settings and everything it keeps are deleted too. This can't be undone.</p>
+          <form method="post" data-do="remove" :data-key="view.plugin.key"><button class="danger" :disabled="state.busy">Remove</button></form>
+        </details>
+      </div>
+    </template>
   </template>
 
   <template v-else-if="view.kind === 'person'">

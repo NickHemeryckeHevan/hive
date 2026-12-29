@@ -1,7 +1,7 @@
 import { Component, computed, inject, input } from '@angular/core'
 import { DomSanitizer } from '@angular/platform-browser'
 import { jobLine } from '../core'
-import type { Person, Plugin, Store } from '../core'
+import type { Person, Plugin, Store, Uploads } from '../core'
 import { Field } from './field'
 import { DataTable, Icon } from './parts'
 
@@ -31,12 +31,53 @@ export class PluginAbout {
   readonly heading = input.required<'h1' | 'h2'>()
 }
 
+/** Adding a plugin of your own. It does nothing until someone read what it asks for and said yes. */
+@Component({
+  selector: 'hive-upload',
+  imports: [Icon],
+  host: { class: 'as-is' },
+  template: `
+    @let u = uploads();
+    <details class="card">
+      <summary>Upload a plugin</summary>
+      <p>A <code>.wasm</code> file of at most {{ u.most }}. First you see what it asks for; it does nothing until you say yes.</p>
+      <p class="warn">Hive doesn't check plugins from others for security holes. Installing one is at your own risk.</p>
+      <form method="post" data-do="upload">
+        <div class="field"><label for="file">File</label><input id="file" type="file" name="file" accept=".wasm" required></div>
+        <button class="main" [disabled]="busy()">Upload</button>
+      </form>
+    </details>
+    @for (one of u.waiting; track one.id) {
+      <section class="card plugin" [attr.aria-labelledby]="'u-' + one.id">
+        <div class="plugin-head"><span class="chip"><svg [hiveIcon]="one.icon"></svg></span><h2 [id]="'u-' + one.id">{{ one.name }} <small>{{ one.version }}</small></h2></div>
+        <p class="note">Uploaded by {{ one.who }}, {{ one.when }}, {{ one.size }}.{{ one.replaces ? ' In place of version ' + one.replaces + '.' : '' }}</p>
+        <p>{{ one.about }}</p>
+        <h3>What it asks for</h3>
+        <ul class="asks">@for (ask of one.asks; track ask.text) { <li>@if (ask.new) { <b class="badge">New</b>&ngsp; }{{ ask.text }}</li> } @empty { <li>Nothing special.</li> }</ul>
+        <p class="warn"><b>Not checked by Hive.</b> Nobody looked at this plugin for security holes. A mistake in it, or a bad intention, can leak what it sees or harm your site and your visitors. Only say yes if you know and trust its maker.</p>
+        <form method="post" data-do="answer" [attr.data-key]="one.id" class="actions"><button class="main" name="yes" value="true" [disabled]="busy()">Yes, install it</button> <button name="yes" value="false" [disabled]="busy()">No, throw it away</button></form>
+      </section>
+    }
+    @for (one of u.broken; track one.key) {
+      <div class="card row">
+        <div><b>{{ one.name }}</b> does not work.<p class="note bad">{{ one.why }}</p></div>
+        <form method="post" data-do="remove" [attr.data-key]="one.key"><button class="danger" [disabled]="busy()">Remove</button></form>
+      </div>
+    }
+  `,
+})
+export class UploadPart {
+  readonly uploads = input.required<Uploads>()
+  readonly busy = input.required<boolean>()
+}
+
 @Component({
   selector: 'hive-plugins',
-  imports: [DataTable, PluginAbout],
+  imports: [DataTable, PluginAbout, UploadPart],
   template: `
     @let s = store();
     <div class="head"><h1>Plugins</h1>@if (s.person_url) { <a class="button" [href]="s.person_url">Find a person</a> }</div>
+    @if (s.uploads; as uploads) { <hive-upload [uploads]="uploads" [busy]="busy()" /> }
     @for (group of s.groups; track group.name) {
       <section>
         <h2 class="group">{{ group.name }}</h2>
@@ -53,7 +94,7 @@ export class PluginAbout {
         </ul>
       </section>
     } @empty {
-      <p class="empty">There are no plugins in this app yet. Add one in the code: <code>Admin::new().plugin(Redirects::new())</code></p>
+      @if (!s.uploads) { <p class="empty">There are no plugins in this app yet. Add one in the code: <code>Admin::new().plugin(Redirects::new())</code></p> }
     }
     @if (s.log.length) {
       <h2 class="group">Last changes</h2>
@@ -99,6 +140,17 @@ export class Plugins {
       <div class="card row">
         <div>Until {{ version.when }}, changed by {{ version.who }}<p class="note">Differs in: {{ version.changes }}</p></div>
         <form method="post" data-do="put-back" [attr.data-key]="p.key"><button name="version" [value]="version.id" [disabled]="busy()">Put back</button></form>
+      </div>
+    }
+    @if (p.uploaded; as uploaded) {
+      <h2 class="group">Uploaded</h2>
+      <div class="card">
+        <p>Version {{ uploaded.version }}, {{ uploaded.size }}. {{ uploaded.who }} said yes to it, {{ uploaded.when }}.</p>
+        <p class="warn">Hive doesn't check plugins from others for security holes.</p>
+        <details><summary>Remove this plugin</summary>
+          <p>Its settings and everything it keeps are deleted too. This can't be undone.</p>
+          <form method="post" data-do="remove" [attr.data-key]="p.key"><button class="danger" [disabled]="busy()">Remove</button></form>
+        </details>
       </div>
     }
   `,

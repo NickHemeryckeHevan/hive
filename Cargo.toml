@@ -13,11 +13,13 @@ members = [
     "crates/hive-docs",
     "crates/hive-db",
     "crates/hive-jobs",
+    "crates/hive-plugin",
     "crates/hive-testing",
     "crates/hive-cli",
     "examples/demo",
     "examples/admin",
 ]
+exclude = ["examples/uploaded-plugin"]
 
 [workspace.package]
 version = "0.1.0"

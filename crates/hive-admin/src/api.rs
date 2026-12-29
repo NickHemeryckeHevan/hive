@@ -52,6 +52,13 @@ struct JobBody {
     job: String,
 }
 
+/// Whether an uploaded plugin may be installed.
+#[cfg(feature = "uploads")]
+#[derive(Deserialize)]
+struct AnswerBody {
+    yes: bool,
+}
+
 #[derive(Deserialize)]
 struct PersonBody {
     email: String,
@@ -274,10 +281,17 @@ pub(crate) fn add_routes(blueprint: Blueprint, panel: &Arc<Panel>) -> Blueprint 
     let bp = route!(
         bp,
         "/api/plugins/<key>",
-        [GET, PUT],
+        [GET, PUT, DELETE],
         "api_plugin",
         |panel, who, p, req| {
             let key: String = p.get("key")?;
+            if req.method() == Method::DELETE {
+                panel.needs_full(&who)?;
+                #[cfg(feature = "uploads")]
+                return panel.remove(&who.name, &key).await.map(done);
+                #[cfg(not(feature = "uploads"))]
+                return Err(HttpError::not_found("Not Found"));
+            }
             if req.method() == Method::PUT {
                 return change_plugin(&panel, &who, &key, req).await;
             }
@@ -303,6 +317,36 @@ pub(crate) fn add_routes(blueprint: Blueprint, panel: &Arc<Panel>) -> Blueprint 
         |panel, who, p, _r| {
             let key: String = p.get("key")?;
             panel.try_out(&who, &key).await.map(done)
+        }
+    );
+    // The file itself is the body.
+    #[cfg(feature = "uploads")]
+    let bp = route!(
+        bp,
+        "/api/uploads",
+        [POST],
+        "api_upload",
+        |panel, who, _p, req| {
+            panel.needs_full(&who)?;
+            let file = req.into_bytes().await?;
+            panel.upload(&who.name, file).await.map(done)
+        }
+    );
+    #[cfg(feature = "uploads")]
+    let bp = route!(
+        bp,
+        "/api/uploads/<id>",
+        [POST],
+        "api_upload_answer",
+        |panel, who, p, req| {
+            panel.needs_full(&who)?;
+            let (id, body): (String, AnswerBody) = (p.get("id")?, req.json().await?);
+            if !body.yes {
+                return panel.refuse(&who.name, &id).await.map(done);
+            }
+            let (notice, key) = panel.approve(&who.name, &id).await?;
+            let url = panel.plugin_url(&key);
+            Ok(json!({ "notice": notice, "url": url }).into_response())
         }
     );
     // A POST, so the address stays out of logs and the history of the browser.

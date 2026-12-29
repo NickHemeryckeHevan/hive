@@ -34,9 +34,10 @@ export interface State {
   busy: boolean
 }
 
-/** What a form does is in its `data-do`; `data-key` names the plugin. */
+/** What a form does is in its `data-do`; `data-key` names the plugin or the upload. */
 export type Action =
   'login' | 'logout' | 'save' | 'delete' | 'switch' | 'settings' | 'run' | 'try' | 'put-back' | 'find' | 'erase'
+  | 'upload' | 'answer' | 'remove'
 
 // What is left of View after taking away its id, for each kind apart.
 type Screens = View extends infer V ? (V extends { id: number } ? Omit<V, 'id'> : never) : never
@@ -250,6 +251,19 @@ export class Admin {
           ? await send('PUT', plugin, { put_back: text('version') })
           : await send('POST', `${plugin}/${action}`, action === 'run' ? { job: text('job') } : {})
         await this.load(notice)
+      } else if (action === 'upload') {
+        const file = filled.get('file')
+        if (!(file instanceof File) || !file.size) throw new Refused('Choose a file first.', 422)
+        const { notice } = await send('POST', 'uploads', file)
+        await this.load(notice)
+      } else if (action === 'answer') {
+        const path = `uploads/${encodeURIComponent(key)}`
+        const { notice, url } = await this.api.send<{ notice: string; url?: string }>('POST', path, { yes: text('yes') === 'true' })
+        if (url) this.go(url, notice)
+        else await this.load(notice)
+      } else if (action === 'remove') {
+        const { notice } = await send('DELETE', plugin)
+        this.go(`${this.url}/_plugins/`, notice)
       } else if (action === 'find') {
         const person = await this.api.send<Person>('POST', 'person', { email: text('email') })
         this.show({ kind: 'person', person }, { busy: false })
