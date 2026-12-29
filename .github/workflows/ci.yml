@@ -48,12 +48,19 @@ jobs:
       - run: cargo check -p hive --no-default-features --features admin-uploads --locked
       - run: cargo check -p hive --no-default-features --features admin-webhook --locked
       - run: cargo check -p hive --no-default-features --features shop,sqlite --locked
+      - run: cargo check -p hive --no-default-features --features forms,sqlite --locked
+      - run: cargo check -p hive --no-default-features --features seo --locked
+      - run: cargo check -p hive --no-default-features --features backup,sqlite --locked
+      - run: cargo check -p hive-extras --no-default-features --features unlock --locked
       # The cart of the shop. Node runs TypeScript itself from version 24 on.
       - uses: actions/setup-node@v4
         with:
           node-version: 24
       - run: node --test hexashop.test.ts
         working-directory: crates/hexashop/web
+      # The form for any frontend.
+      - run: npx --yes --package typescript@5 tsc --noEmit --strict --target es2022 --lib es2022,dom,dom.iterable --module esnext --moduleResolution bundler crates/hive-extras/web/form.ts
+      - run: node crates/hive-extras/web/build.ts --check
       # The TypeScript client that the tests wrote.
       - run: npx --yes --package typescript@5 tsc --noEmit --strict --target es2022 --lib es2022,dom,dom.iterable --module esnext --moduleResolution bundler target/api.ts
       # A new project must work as it is.

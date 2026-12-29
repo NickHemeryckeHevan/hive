@@ -441,11 +441,11 @@ impl Plugin for Newsletter {
 | `try_out` | The button "Try it" |
 | `on_request` | Answer a request before the site does |
 | `routes`, `on_route` | Public addresses below `/_p/<key>/`, with a limit per visitor |
-| `head`, `widget` | Tags for every page, and data for your frontend, each with the consent it needs |
+| `head`, `page_head`, `widget` | Tags for every page or for one, and data for your frontend, each with the consent it needs |
 | `jobs`, `run_job` | Work that comes back, with a time limit; two runs never overlap |
 | `on_event`, `events`, `ctx.emit` | Hear what happens, and tell it |
 | `health` | A warning in the store, counted on the first screen |
-| `screen` | A screen of its own, of texts and tables |
+| `screen`, `on_panel` | A screen of its own, of texts, tables, and pages you make yourself (`Screen::page`) |
 | `find_person`, `erase_person` | Privacy: "Find a person" in the store asks them all |
 
 - **Safe to switch off**: nothing of a plugin runs while it is off, and never on the pages of the
@@ -502,6 +502,12 @@ Hexashop::new(db.clone()).panel(Admin::new())
 
 People pay with Mollie, Stripe, a bank transfer or when they get their order. See
 [`crates/hexashop`](crates/hexashop/README.md).
+
+#### Forms, SEO and backups
+
+Three more, each a feature of its own (`forms`, `seo`, `backup`): forms that people make in the panel, with the answers; a sitemap,
+descriptions, and a daily look for broken links and slow pages; and backups locked with a password, here and at a storage
+service. See [`crates/hive-extras`](crates/hive-extras/README.md).
 
 ---
 
@@ -577,6 +583,7 @@ People pay with Mollie, Stripe, a bank transfer or when they get their order. Se
 | [`crates/hive`](crates/hive) | Facade crate re-exporting all enabled components via `hive::prelude::*` |
 | [`crates/hive-core`](crates/hive-core) | `App`, `Blueprint`, Flask-converter router, `url_for`, extractors, `IntoResponse`, hooks, `G`, `Config`, `HttpError`, CORS, limits, health checks, events, Hyper 1.x server |
 | [`crates/hive-macros`](crates/hive-macros) | Proc-macros: `#[route]`, `#[get]`, `#[post]`, `#[put]`, `#[delete]`, `#[patch]`, `#[head]`, `#[websocket]`, `#[before_request]`, `#[after_request]`, `#[teardown_request]`, `#[errorhandler]`, `#[derive(Schema)]`, `#[job]`, `#[every]`, `#[daily]`, `migrations!` |
+| [`crates/hive-extras`](crates/hive-extras) | Forms, SEO and backups, as plugins of the admin panel |
 | [`crates/hive-session`](crates/hive-session) | Signed cookie sessions, sessions in memory, files or your own `SessionStore`, key rotation, flash messages |
 | [`crates/hive-templates`](crates/hive-templates) | MiniJinja template engine with autoescaping and Flask-style context globals |
 | [`crates/hive-static`](crates/hive-static) | Static files, `send_from_directory` and `send_file` with ranges, ETag & path-traversal protection |

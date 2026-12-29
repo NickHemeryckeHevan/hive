@@ -1,0 +1,123 @@
+/* The looks of a form that was made in the panel. Every value can be set there, or here:
+   form[data-hive] { --form-button-fill: #7a3cc2; } */
+form[data-hive] { accent-color: var(--form-button-fill, #1f6b5c); }
+form[data-hive]:has(> .form-block) {
+  container-type: inline-size; box-sizing: border-box; width: 100%;
+  display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); align-items: start;
+  gap: var(--form-box-gap, 20px); padding: var(--form-box-pad, 0); max-width: var(--form-box-width, 560px);
+  color: var(--form-box-color, inherit); font-size: var(--form-box-size, 16px); line-height: 1.5;
+  background: var(--form-box-fill, transparent); border-radius: var(--form-box-round, 0);
+  border: var(--form-box-border, 0) solid var(--form-box-line, #d8e1dd); box-shadow: var(--form-box-shadow, none);
+}
+form[data-hive][data-sent] > :not(.form-thanks) { display: none !important; }
+form[data-hive] > :is(.form-said, .form-thanks) { grid-column: 1 / -1; }
+.form-block { grid-column: 1 / -1; min-width: 0; }
+.form-block > * { margin: 0; }
+.form-rest { display: grid; gap: var(--form-box-gap, 20px); }
+.form-rest:empty { display: none; }
+@container (min-width: 30em) {
+  .form-half { grid-column: span 3; }
+  .form-third { grid-column: span 2; }
+}
+
+.form-title {
+  color: var(--form-title-color, inherit); font-size: var(--form-title-size, 26px); line-height: 1.25;
+  font-weight: var(--form-title-weight, 700); text-align: var(--form-title-align, start);
+}
+.form-text {
+  color: var(--form-text-color, inherit); font-size: var(--form-text-size, 1em);
+  font-weight: var(--form-text-weight, 400); text-align: var(--form-text-align, start); white-space: pre-line;
+}
+.form-line { border: 0; border-top: 1px solid var(--form-box-line, #d8e1dd); }
+
+/* --- a question --- */
+.form-field, .form-group { display: grid; gap: 6px; min-width: 0; align-content: start; }
+.form-group { margin: 0; padding: 0; border: 0; }
+.form-label {
+  padding: 0; color: var(--form-label-color, inherit); font-size: var(--form-label-size, 1em);
+  font-weight: var(--form-label-weight, 600);
+}
+legend.form-label { margin-bottom: 6px; }
+.form-optional { font-size: 0.875em; font-weight: 400; opacity: 0.75; }
+.form-problem { margin: 0; font-size: 0.9em; color: var(--form-problem-color, #a83226); }
+.form-said { margin: 0; }
+.form-said:empty { display: none; }
+.form-input {
+  box-sizing: border-box; width: 100%; min-height: 44px; margin: 0; font: inherit;
+  padding: var(--form-input-pad, 10px) calc(var(--form-input-pad, 10px) + 2px);
+  color: var(--form-input-color, inherit); background: var(--form-input-fill, #fff);
+  font-size: var(--form-input-size, 1em); border-radius: var(--form-input-round, 6px);
+  border: 0 solid var(--form-input-line, #82938c); border-width: var(--form-input-sides, var(--form-input-border, 1px));
+}
+textarea.form-input { resize: vertical; }
+.form-input::placeholder { color: inherit; opacity: 0.65; }
+.form-input[aria-invalid] { border-color: var(--form-problem-color, #a83226); }
+form[data-hive] :is(.form-input, .form-tick, .form-switch, .form-range, .form-option input, .form-star input, .form-button, .form-step):focus-visible {
+  outline: 3px solid var(--form-button-fill, #1f6b5c); outline-offset: 2px;
+}
+
+/* --- choices --- */
+.form-ticks, .form-dots { display: grid; gap: 2px; }
+.form-option { display: flex; align-items: center; gap: 10px; min-height: 36px; cursor: pointer; }
+.form-option input, .form-tick { flex: none; width: 20px; height: 20px; margin: 0; }
+.form-buttons { display: flex; flex-wrap: wrap; gap: 8px; }
+.form-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 11em), 1fr)); gap: 10px; }
+:is(.form-buttons, .form-cards) .form-option {
+  position: relative; justify-content: center; box-sizing: border-box; min-height: 44px;
+  padding: var(--form-input-pad, 10px) calc(var(--form-input-pad, 10px) + 6px);
+  color: var(--form-input-color, inherit); background: var(--form-input-fill, #fff);
+  border: max(1px, var(--form-input-border, 1px)) solid var(--form-input-line, #82938c); border-radius: var(--form-input-round, 6px);
+}
+.form-cards .form-option { justify-content: start; padding-block: calc(var(--form-input-pad, 10px) + 8px); }
+/* Still there for a keyboard and a screen reader. */
+.form-buttons input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+:is(.form-buttons, .form-cards) .form-option:hover { border-color: var(--form-button-fill, #1f6b5c); }
+.form-buttons .form-option:has(:checked) {
+  color: var(--form-button-color, #fff); background: var(--form-button-fill, #1f6b5c); border-color: var(--form-button-fill, #1f6b5c);
+}
+.form-cards .form-option:has(:checked) {
+  border-color: var(--form-button-fill, #1f6b5c); box-shadow: inset 0 0 0 1px var(--form-button-fill, #1f6b5c);
+}
+.form-buttons .form-option:has(:focus-visible) { outline: 3px solid var(--form-button-fill, #1f6b5c); outline-offset: 2px; }
+
+.form-stars { display: flex; }
+.form-star { position: relative; width: 40px; height: 44px; cursor: pointer; }
+.form-star input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+.form-star::before {
+  content: ""; position: absolute; inset: 6px 4px; background: var(--form-input-line, #82938c); opacity: 0.45;
+  clip-path: polygon(50% 0, 63% 35%, 100% 36%, 71% 58%, 81% 94%, 50% 73%, 19% 94%, 29% 58%, 0 36%, 37% 35%);
+}
+.form-star:is(:has(:checked), :has(~ .form-star :checked))::before { background: var(--form-button-fill, #1f6b5c); opacity: 1; }
+.form-star:has(:focus-visible) { outline: 3px solid var(--form-button-fill, #1f6b5c); border-radius: 6px; }
+
+.form-yes { display: flex; align-items: center; gap: 10px; min-height: 36px; }
+.form-yes .form-label { font-weight: 400; cursor: pointer; }
+.form-switch {
+  appearance: none; flex: none; width: 46px; height: 26px; margin: 0; border-radius: 13px; cursor: pointer;
+  background: radial-gradient(circle at 13px 13px, #fff 9.5px, transparent 10px) #6f817a; transition: background-position 0.15s;
+}
+.form-switch:checked { background-color: var(--form-button-fill, #1f6b5c); background-position: 20px 0; background-repeat: no-repeat; }
+
+.form-slider { display: flex; align-items: center; gap: 12px; min-height: 44px; }
+.form-range { flex: 1; min-width: 0; height: 24px; margin: 0; }
+.form-value { min-width: 2.5em; text-align: end; font-variant-numeric: tabular-nums; }
+.form-counter { display: flex; gap: 8px; }
+.form-counter .form-input { width: 5em; text-align: center; }
+.form-step {
+  flex: none; width: 44px; min-height: 44px; font: inherit; font-size: 1.25em; line-height: 1; cursor: pointer;
+  color: var(--form-input-color, inherit); background: var(--form-input-fill, #fff);
+  border: max(1px, var(--form-input-border, 1px)) solid var(--form-input-line, #82938c); border-radius: var(--form-input-round, 6px);
+}
+
+/* --- the button --- */
+.form-button {
+  box-sizing: border-box; width: var(--form-button-width, auto); min-height: 44px; cursor: pointer; font: inherit;
+  padding: var(--form-button-pad, 11px) calc(var(--form-button-pad, 11px) * 2);
+  color: var(--form-button-color, #fff); background: var(--form-button-fill, #1f6b5c);
+  font-size: var(--form-button-size, 1em); font-weight: var(--form-button-weight, 600);
+  border: var(--form-button-border, 0) solid var(--form-button-line, transparent);
+  border-radius: var(--form-button-round, 6px); box-shadow: var(--form-button-shadow, none);
+}
+.form-button:hover { filter: brightness(0.93); }
+[aria-busy] .form-button { opacity: 0.6; cursor: default; }
+@media (prefers-reduced-motion: reduce) { .form-switch { transition: none; } }

@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "Developer CLI for Hive projects (new, run, routes, types, openapi)"
+description = "Developer CLI for Hive projects (new, run, routes, types, openapi, backup)"
 
 [[bin]]
 name = "hive"
@@ -12,5 +12,6 @@ path = "src/main.rs"
 
 [dependencies]
 clap.workspace = true
+hive-extras = { workspace = true, features = ["unlock"] }
 serde_json.workspace = true
 uuid.workspace = true

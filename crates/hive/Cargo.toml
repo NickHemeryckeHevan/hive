@@ -22,6 +22,10 @@ admin-webhook = ["admin", "hive-admin/webhook"]
 admin-uploads = ["admin", "hive-admin/uploads"]
 # A small shop as a plugin for that panel. Also choose `sqlite` or `postgres`.
 shop = ["admin", "dep:hexashop", "dep:hive-db"]
+# More plugins for that panel. For `forms` and `backup` also choose `sqlite` or `postgres`.
+forms = ["admin", "dep:hive-extras", "dep:hive-db", "hive-extras/forms"]
+seo = ["admin", "dep:hive-extras", "hive-extras/seo"]
+backup = ["admin", "dep:hive-extras", "dep:hive-db", "hive-extras/backup"]
 compression = ["dep:hive-compress"]
 docs = ["dep:hive-docs", "macros"]
 # The database helper, for one kind of database or both.
@@ -41,6 +45,7 @@ hive-admin = { workspace = true, optional = true }
 hive-ws = { workspace = true, optional = true }
 hive-compress = { workspace = true, optional = true }
 hive-docs = { workspace = true, optional = true }
+hive-extras = { workspace = true, optional = true }
 hive-db = { workspace = true, optional = true }
 hive-jobs = { workspace = true, optional = true }
 hive-testing = { workspace = true, optional = true }

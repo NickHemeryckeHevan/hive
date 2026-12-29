@@ -71,6 +71,11 @@ enum Commands {
         #[command(subcommand)]
         command: AdminCommands,
     },
+    /// Backups that the plugin of that name made
+    Backup {
+        #[command(subcommand)]
+        command: BackupCommands,
+    },
     /// Print the routes of the app in this folder
     Routes {
         /// Cargo binary target name (optional)
@@ -96,6 +101,14 @@ enum AdminCommands {
         #[arg(long, requires = "write")]
         force: bool,
     },
+}
+
+#[derive(Subcommand)]
+enum BackupCommands {
+    /// Look whether the password fits and nothing is missing, without writing anything
+    Check { file: PathBuf },
+    /// Put everything from a backup in a new folder
+    Open { file: PathBuf, folder: PathBuf },
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -139,6 +152,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     force,
                 },
         } => print!("{}", front::front(&dir, &url, write, force)?),
+        Commands::Backup { command } => match command {
+            BackupCommands::Check { file } => {
+                let files = hive_extras::check_backup(&file, &backup_password()?)
+                    .map_err(|why| why.to_string())?;
+                println!("This backup is whole: {files} files.");
+            }
+            BackupCommands::Open { file, folder } => {
+                let files = hive_extras::open_backup(&file, &folder, &backup_password()?)
+                    .map_err(|why| why.to_string())?;
+                println!("{files} files are in {}.", folder.display());
+                println!("Databases are in `databases`, the rest where it was, in `files`.");
+            }
+        },
         Commands::Routes { bin } => {
             // The app only starts up to its routes; DEBUG spares it a missing secret key.
             let envs = [("HIVE_PRINT_ROUTES", "1"), ("HIVE_DEBUG", "1")];
@@ -164,6 +190,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     Ok(())
+}
+
+/// Not an argument: other people on a server can see those, and shells remember them.
+fn backup_password() -> io::Result<String> {
+    if let Ok(password) = std::env::var("HIVE_BACKUP_PASSWORD") {
+        return Ok(password);
+    }
+    eprint!("Password of the backup (it is shown while you type): ");
+    let mut line = String::new();
+    io::stdin().read_line(&mut line)?;
+    Ok(line.trim_end_matches(['\r', '\n']).to_string())
 }
 
 /// Start the app only to answer a question (`App::command`).

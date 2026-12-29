@@ -19,6 +19,11 @@
 - **Hexashop** (feature `shop`): a small shop as a plugin, with products, stock, orders, VAT, discount codes and
   payments by Mollie, Stripe, bank transfer or at the counter, on SQLite or Postgres. `web/hexashop.ts` is the
   cart for any frontend.
+- **Forms, SEO and backups** (features `forms`, `seo` and `backup`, in the new crate `hive-extras`): forms that people make in
+  the panel, design there, and put on a page of any frontend with one tag, also in a layout of their own; a sitemap, descriptions and a daily check of every page; and locked backups of SQLite and folders, also to S3.
+  `hive backup open` opens one.
+- `Screen::page` and `Plugin::on_panel`: a plugin can show a page of its own in the panel, in every front.
+- `Plugin::page_head`: tags for the `<head>` of one page. `Head::property` is for `og:` tags.
 - `#[admin(no_add)]`: people can change and delete items in the panel, but not add one.
 - The pages of the panel have a stricter `Content-Security-Policy`.
 

@@ -39,6 +39,8 @@ pub use hexashop::{self, Hexashop};
 
 #[cfg(feature = "compression")]
 pub use hive_compress::{self, Compression};
+#[cfg(any(feature = "forms", feature = "seo", feature = "backup"))]
+pub use hive_extras;
 
 #[cfg(feature = "docs")]
 pub use hive_docs::{self, ApiDocs};

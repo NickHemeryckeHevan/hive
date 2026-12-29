@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Form design</title>
+<link rel="stylesheet" href="../panel.css">
+<link rel="stylesheet" href="form.css">
+<link rel="stylesheet" href="designer.css">
+<script type="module" src="designer.js"></script>
+</head>
+<body>
+<div class="hive-admin top">
+  <label for="which">Form</label>
+  <select id="which"></select>
+  <span id="said" role="status"></span>
+  <button type="button" id="undo" disabled>Undo</button>
+  <button type="button" id="save" class="main" disabled>Save</button>
+</div>
+<div id="wrong" class="hive-admin" role="alert" hidden><p class="problem"></p></div>
+<main id="work" hidden>
+  <div class="canvas"><form id="form" aria-label="How it looks"></form></div>
+  <div class="hive-admin side-by">
+    <section class="card" aria-labelledby="parts-title">
+      <h2 id="parts-title">In this form</h2>
+      <ol id="parts"></ol>
+      <div class="add">
+        <button type="button" data-add="title">+ Title</button>
+        <button type="button" data-add="text">+ Text</button>
+        <button type="button" data-add="line">+ Line</button>
+      </div>
+      <div id="left"></div>
+    </section>
+    <section class="card" id="one" hidden aria-labelledby="one-title">
+      <h2 id="one-title"></h2>
+      <div id="one-set"></div>
+    </section>
+    <section class="card" aria-labelledby="style-title">
+      <h2 id="style-title">Style</h2>
+      <div class="tabs" id="tabs" role="group" aria-label="Which part"></div>
+      <div id="style"></div>
+      <h3>Start from</h3>
+      <div class="add" id="presets"></div>
+    </section>
+    <section class="card">
+      <details>
+        <summary>Your own CSS</summary>
+        <p class="note" id="css-note">Only works inside this form. Such as: .form-button:hover { background: #7a3cc2 }</p>
+        <textarea id="css" class="code" rows="6" spellcheck="false" aria-label="Your own CSS" aria-describedby="css-note"></textarea>
+      </details>
+      <details>
+        <summary>On your page</summary>
+        <p class="note">The form as it is here, in any frontend:</p>
+        <pre class="code" id="code-short"></pre>
+        <p class="note">Or a layout of your own. Everything between the tags is up to you:</p>
+        <pre class="code" id="code-long"></pre>
+      </details>
+    </section>
+  </div>
+</main>
+</body>
+</html>

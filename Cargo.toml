@@ -12,6 +12,7 @@ members = [
     "crates/hive-admin",
     "crates/hive-compress",
     "crates/hive-docs",
+    "crates/hive-extras",
     "crates/hive-db",
     "crates/hive-jobs",
     "crates/hive-plugin",
@@ -40,6 +41,7 @@ hive-static = { path = "crates/hive-static", version = "0.1.0" }
 hive-admin = { path = "crates/hive-admin", version = "0.1.0" }
 hive-compress = { path = "crates/hive-compress", version = "0.1.0" }
 hive-docs = { path = "crates/hive-docs", version = "0.1.0" }
+hive-extras = { path = "crates/hive-extras", version = "0.1.0" }
 hive-db = { path = "crates/hive-db", version = "0.1.0" }
 hive-jobs = { path = "crates/hive-jobs", version = "0.1.0" }
 hive-ws = { path = "crates/hive-ws", version = "0.1.0" }
@@ -91,3 +93,10 @@ toml = "0.8"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
 uuid = { version = "1", features = ["v4", "serde"] }
+
+# Making a key from a password is slow on purpose. Without this it takes seconds in tests.
+[profile.dev.package]
+argon2.opt-level = 3
+blake2.opt-level = 3
+chacha20.opt-level = 3
+poly1305.opt-level = 3

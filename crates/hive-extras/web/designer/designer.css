@@ -1,0 +1,53 @@
+/* The page where people design a form. The form itself is outside .hive-admin, or it would get the
+   looks of the panel. */
+html { background: #f3f6f4; }
+body { margin: 0; padding: 3px; font: 16px/1.5 system-ui, sans-serif; color: #1b2422; color-scheme: light; }
+[hidden] { display: none !important; }
+.hive-admin { min-height: 0; background: none; }
+.top { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-bottom: 14px; }
+.hive-admin.top select { width: auto; min-width: 180px; max-width: 100%; }
+#said { flex: 1; min-width: 6em; color: var(--soft); }
+#work { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 18px; align-items: start; }
+.canvas {
+  position: sticky; top: 0; box-sizing: border-box; min-height: 300px; padding: 28px; background: #fff;
+  border: 1px solid #d8e1dd; border-radius: 8px;
+}
+.canvas .form-block { position: relative; cursor: pointer; }
+.canvas .form-block * { cursor: pointer; }
+.canvas .form-block::after { content: ""; position: absolute; inset: -6px; border-radius: 6px; pointer-events: none; }
+.canvas .form-block:hover::after { box-shadow: 0 0 0 1px #7cc0a9; }
+.canvas .form-block.chosen::after { box-shadow: 0 0 0 2px #1f6656; }
+.hive-admin .side-by .card, .hive-admin.side-by .card { margin-bottom: 14px; padding: 16px; }
+.hive-admin h3 { margin: 18px 0 8px; font-size: 14px; font-weight: 600; }
+#parts { margin: 8px 0; padding: 0; list-style: none; }
+#parts li { display: flex; align-items: center; gap: 2px; border-radius: 6px; }
+#parts li.chosen { background: var(--leaf-soft); }
+#parts li.over { box-shadow: 0 -2px 0 var(--moss); }
+.hive-admin #parts button { min-height: 34px; padding: 4px 9px; border-color: transparent; background: none; }
+.hive-admin #parts button:hover { background: var(--sage); }
+.hive-admin #parts .name { flex: 1; min-width: 0; justify-content: flex-start; font-weight: 450; }
+#parts .name span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.add, .tabs { display: flex; flex-wrap: wrap; gap: 6px; }
+.hive-admin :is(.add, .tabs) button { min-height: 34px; padding: 4px 10px; font-size: 14px; }
+.hive-admin .tabs button[aria-pressed=true] { background: var(--sage); border-color: var(--moss); }
+.tabs { margin: 8px 0 14px; }
+#left p { margin: 12px 0 6px; }
+.set { display: grid; grid-template-columns: 6.5em minmax(0, 1fr) 34px; align-items: center; gap: 8px; min-height: 40px; }
+.hive-admin .set :is(input, select) { min-height: 34px; padding: 4px 8px; }
+.set .two { display: flex; align-items: center; gap: 8px; }
+.hive-admin .set input[type=color] { flex: none; width: 40px; padding: 2px; }
+.hive-admin .set input[type=range] { padding: 0; accent-color: var(--moss); }
+.set output { flex: none; width: 2.6em; text-align: right; font-variant-numeric: tabular-nums; color: var(--soft); }
+.hive-admin .set .off { min-height: 34px; width: 34px; padding: 0; border-color: transparent; background: none; }
+.hive-admin .field.close { margin: 12px 0 0; }
+.hive-admin details + details { margin-top: 12px; }
+.hive-admin summary { cursor: pointer; font-weight: 600; }
+.hive-admin pre { margin: 6px 0 14px; padding: 10px; overflow-x: auto; background: var(--dew); border-radius: 6px; }
+@media (max-width: 819px) {
+  #work { grid-template-columns: minmax(0, 1fr); }
+  .canvas { position: static; padding: 18px; }
+}
+@media (pointer: coarse) {
+  .hive-admin :is(#parts, .add, .tabs, .set) :is(button, .off) { min-height: 44px; min-width: 44px; }
+  .set { grid-template-columns: 6.5em minmax(0, 1fr) 44px; }
+}
