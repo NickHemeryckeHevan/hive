@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 
 use hive::hexashop::pay::{Call, Web};
 use hive::hexashop::{NewOrder, Product};
-use hive::hive_admin::{Front, JsonFile};
+use hive::hive_admin::{Ctx, Front, JsonFile, Plugin, PluginInfo};
 use hive::prelude::*;
 use serde_json::Value;
 
@@ -62,7 +62,23 @@ impl Bank {
     }
 }
 
+/// Another plugin, that hears what happens in the shop.
+#[derive(Clone, Default)]
+struct Listener(Arc<Mutex<Vec<(String, Value)>>>);
+
+impl Plugin for Listener {
+    fn info(&self) -> PluginInfo {
+        PluginInfo::new("listener", "Listener")
+    }
+
+    async fn on_event(&self, _ctx: &Ctx, name: &str, data: &Value) -> Result<(), HttpError> {
+        self.0.lock().unwrap().push((name.into(), data.clone()));
+        Ok(())
+    }
+}
+
 struct Place {
+    heard: Listener,
     c: TestClient,
     db: Db,
     bank: Bank,
@@ -134,6 +150,8 @@ async fn shop(db: Db, settings: &Value) -> Place {
             }
         })
         .panel(admin);
+    let heard = Listener::default();
+    let admin = admin.plugin(heard.clone());
     let config = Config::new().set("DEBUG", false).set("SECRET_KEY", "k");
     let app = App::new()
         .config(config)
@@ -153,7 +171,13 @@ async fn shop(db: Db, settings: &Value) -> Place {
     for (key, value) in settings.as_object().unwrap() {
         all[key] = value.clone();
     }
-    let place = Place { c, db, bank, all };
+    let place = Place {
+        heard,
+        c,
+        db,
+        bank,
+        all,
+    };
     let said = place.set(json!({})).await;
     assert_eq!(said.0, 200, "{}", said.1);
     place
@@ -565,6 +589,45 @@ async fn clicking_twice_makes_one_order() {
         let sql = "SELECT COUNT(*) FROM shop_orders";
         assert_eq!(p.db.value::<i64>(sql, params![]).await.unwrap(), 4);
         assert_eq!(p.bank.calls(), 2);
+    }
+}
+
+#[tokio::test]
+async fn other_plugins_hear_it() {
+    for p in shops(json!({})).await {
+        let on = p.c.put("/admin/api/plugins/listener");
+        let on = on.json(&json!({ "on": true })).send().await;
+        on.assert_status(200);
+        let placed = p.buy(spades(1, "mollie", "a")).await;
+        let id = placed["go"].as_str().unwrap().rsplit('/').next().unwrap();
+        // From the job, where there is no visitor.
+        p.bank.set(id, "status", "paid");
+        p.make_older(1).await;
+        p.run_job().await;
+        for status in ["ready", "cancelled"] {
+            let values = json!({ "status": status, "paid": true, "remark": "" });
+            assert_eq!(p.save("orders", "1", values).await.0, 200);
+        }
+        for _ in 0..100 {
+            if p.heard.0.lock().unwrap().len() == 4 {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        let heard = p.heard.0.lock().unwrap().clone();
+        let mut names: Vec<&str> = heard.iter().map(|(name, _)| name.as_str()).collect();
+        names.sort();
+        let all = [
+            "order.cancelled",
+            "order.created",
+            "order.moved",
+            "order.paid",
+        ];
+        assert_eq!(names, all);
+        let (_, paid) = heard.iter().find(|(name, _)| name == "order.paid").unwrap();
+        assert_eq!(paid["total"], 24.2);
+        assert_eq!(paid["lines"][0]["name"], "Spade");
+        assert_eq!(paid["email"], "Ada@example.com");
     }
 }
 
