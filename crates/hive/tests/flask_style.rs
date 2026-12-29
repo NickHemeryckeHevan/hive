@@ -298,15 +298,15 @@ async fn hook_attributes() {
 async fn session_flash_and_render_template() {
     let c = client();
     c.post("/login")
-        .form(&[("text", "nick")])
+        .form(&[("text", "robin")])
         .send()
         .await
         .assert_status(302);
     assert_eq!(
         c.get("/page").send().await.text(),
-        "user=nick;[success:hi nick][message:plain]"
+        "user=robin;[success:hi robin][message:plain]"
     );
-    assert_eq!(c.get("/page").send().await.text(), "user=nick;");
+    assert_eq!(c.get("/page").send().await.text(), "user=robin;");
 }
 
 #[tokio::test]

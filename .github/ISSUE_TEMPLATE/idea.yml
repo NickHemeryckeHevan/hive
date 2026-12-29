@@ -1,0 +1,15 @@
+name: An idea
+description: Something Hive could do
+labels: [idea]
+body:
+  - type: textarea
+    id: why
+    attributes:
+      label: What do you want to make, and what is missing now?
+    validations:
+      required: true
+  - type: textarea
+    id: how
+    attributes:
+      label: How would you like to write it?
+      description: A few lines of code as you wish they worked.

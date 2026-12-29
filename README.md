@@ -468,6 +468,18 @@ cargo run --bin hive -- --help
 
 ---
 
+## Branches
+
+- **`stable`**: the last release. Use this one, or a tag such as `v0.1.0`.
+- **`dev`**: the next release, tested but still changing.
+- **`experimental`**: new ideas that may break or disappear.
+
+Want to help? See [CONTRIBUTING.md](CONTRIBUTING.md). Found a security problem? See [SECURITY.md](SECURITY.md).
+
+---
+
 ## License
 
-Dual-licensed under MIT or Apache-2.0.
+[MIT](LICENSE): use it, change it and sell it, for anything you like. The one condition: keep the copyright notice and the license text with every copy.
+
+The packages that Hive is built on have licenses of their own. They are permissive too, and most also ask you to keep their notice.

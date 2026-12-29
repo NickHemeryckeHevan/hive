@@ -48,7 +48,7 @@ async fn admin_home() -> Reply {
 #[get("/login")]
 async fn login() -> Reply {
     session().regenerate();
-    session().set("user", "nick")?;
+    session().set("user", "robin")?;
     "in"
 }
 
@@ -138,7 +138,7 @@ async fn several_routes_and_slashes() {
     let c = client();
     assert_eq!(c.get("/").send().await.text(), "home");
     assert_eq!(c.get("/home").send().await.text(), "home");
-    assert_eq!(c.get("/home/nick").send().await.text(), "nick");
+    assert_eq!(c.get("/home/robin").send().await.text(), "robin");
     let url = |params: &[(&str, &str)]| c.app().url_for("home", params).unwrap();
     assert!(["/", "/home"].contains(&url(&[]).as_str()));
 
@@ -183,7 +183,7 @@ async fn sessions_on_the_server() {
     c.get("/login").send().await.assert_status(200);
     let first = c.cookie("hive_session").unwrap();
     let r = c.get("/who").send().await;
-    assert_eq!(r.text(), "nick");
+    assert_eq!(r.text(), "robin");
     assert_eq!(r.header("vary"), Some("Cookie"));
 
     c.get("/login").send().await.assert_status(200);
@@ -195,7 +195,7 @@ async fn sessions_on_the_server() {
         r.send().await.text()
     };
     assert_eq!(who(&first).await, "nobody", "a login makes a new id");
-    assert_eq!(who(&second).await, "nick");
+    assert_eq!(who(&second).await, "robin");
 
     c.post("/logout").send().await.assert_status(200);
     assert_eq!(who(&second).await, "nobody", "a copied cookie is worthless");

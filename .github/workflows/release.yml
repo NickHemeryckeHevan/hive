@@ -1,0 +1,32 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    uses: ./.github/workflows/ci.yml
+  release:
+    needs: check
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ github.ref_name }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      # A release always comes from stable, and its number is the one in Cargo.toml.
+      - run: |
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/stable
+          grep -q "^version = \"${TAG#v}\"$" Cargo.toml
+      - run: |
+          awk -v v="${TAG#v}" '/^## /{on = ($2 == v); next} on' CHANGELOG.md > notes.md
+          test -s notes.md
+          gh release create "$TAG" --title "Hive ${TAG#v}" --notes-file notes.md --verify-tag

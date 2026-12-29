@@ -6,7 +6,7 @@ use hive::prelude::*;
 
 #[get("/login")]
 async fn login() -> Reply {
-    session().set("user", "nick")?;
+    session().set("user", "robin")?;
     "in"
 }
 
@@ -93,7 +93,7 @@ async fn error_pages_can_use_the_session() {
     c.get("/login").send().await.assert_status(200);
     assert_eq!(
         c.get("/nope").send().await.text(),
-        "nothing here, nick",
+        "nothing here, robin",
         "before hooks run for unknown URLs too"
     );
     c.get("/missing").send().await.assert_status(404);

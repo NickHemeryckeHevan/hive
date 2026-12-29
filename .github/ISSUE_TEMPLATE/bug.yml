@@ -1,0 +1,22 @@
+name: Something doesn't work
+description: A bug in Hive
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happens, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: code
+    attributes:
+      label: The smallest code that shows it
+      render: rust
+  - type: input
+    id: version
+    attributes:
+      label: Hive version or branch, and Rust version
+      placeholder: v0.1.0, Rust 1.94
+    validations:
+      required: true

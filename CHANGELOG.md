@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Hive is now under the MIT License: anybody can use it for anything, as long as the copyright notice stays.
+- Three branches: `stable`, `dev` and `experimental`. See `CONTRIBUTING.md`.
+
 ## 0.1.0 (2026-12-29)
 
 The first release.

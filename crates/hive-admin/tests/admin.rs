@@ -397,14 +397,14 @@ async fn your_own_accounts() {
         .at("beheer")
         .guard("/login", || async { session().get_str("staff") });
     let app = app(config(), admin).get("/staff", async || {
-        session().set("staff", "nick")?;
+        session().set("staff", "robin")?;
         Ok::<_, HttpError>("ok")
     });
     let c = TestClient::from_app(app);
     let r = c.get("/beheer/").send().await;
     assert_eq!(r.header("location"), Some("/login?next=%2Fbeheer%2F"));
     c.get("/staff").send().await.assert_status(200);
-    assert!(c.get("/beheer/").send().await.text().contains("nick"));
+    assert!(c.get("/beheer/").send().await.text().contains("robin"));
 }
 
 #[tokio::test]

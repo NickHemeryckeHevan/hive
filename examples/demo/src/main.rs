@@ -217,7 +217,7 @@ mod tests {
         // 2. Log in via form POST -> sets signed cookie + flash message + 302 redirect
         let login_resp = client
             .post("/login")
-            .form(&[("username", "nick")])
+            .form(&[("username", "robin")])
             .send()
             .await;
         login_resp.assert_status(302);
@@ -228,15 +228,15 @@ mod tests {
         let signed_in = client.get("/").send().await;
         signed_in.assert_status(200);
         let body1 = signed_in.text();
-        assert!(body1.contains("Signed in as <strong>nick</strong>"));
-        assert!(body1.contains("Welcome back, nick!"));
+        assert!(body1.contains("Signed in as <strong>robin</strong>"));
+        assert!(body1.contains("Welcome back, robin!"));
 
         // 4. Next GET: still signed in, flash message consumed
         let second = client.get("/").send().await;
         second.assert_status(200);
         let body2 = second.text();
-        assert!(body2.contains("Signed in as <strong>nick</strong>"));
-        assert!(!body2.contains("Welcome back, nick!"));
+        assert!(body2.contains("Signed in as <strong>robin</strong>"));
+        assert!(!body2.contains("Welcome back, robin!"));
 
         // 5. Blueprint JSON API + custom header + scoped 404 error handler
         let user_resp = client.get("/api/v1/users/42").send().await;

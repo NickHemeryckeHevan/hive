@@ -558,11 +558,11 @@ mod tests {
     fn sign_verify_and_tamper_detection() {
         let signer = CookieSigner::new("primary-secret-key");
         let mut data = HashMap::new();
-        data.insert("user".into(), Value::String("nick".into()));
+        data.insert("user".into(), Value::String("robin".into()));
 
         let token = signer.sign(&data).unwrap();
         let decoded = signer.verify(&token).expect("valid token");
-        assert_eq!(decoded.get("user").unwrap(), "nick");
+        assert_eq!(decoded.get("user").unwrap(), "robin");
 
         // Tamper with payload
         let mut tampered = token.clone();
@@ -572,7 +572,10 @@ mod tests {
         // Key rotation: verify old token with new primary + old fallback
         let rotated = CookieSigner::new("new-secret-key")
             .with_fallback_keys(vec!["primary-secret-key".into()]);
-        assert_eq!(rotated.verify(&token).unwrap().get("user").unwrap(), "nick");
+        assert_eq!(
+            rotated.verify(&token).unwrap().get("user").unwrap(),
+            "robin"
+        );
     }
 
     #[test]

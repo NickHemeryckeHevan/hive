@@ -214,7 +214,7 @@ mod tests {
     use super::*;
 
     async fn works(store: impl SessionStore) {
-        let data = SessionData::from([("user".to_string(), Value::from("nick"))]);
+        let data = SessionData::from([("user".to_string(), Value::from("robin"))]);
         let hour = Some(Duration::from_secs(3600));
         assert!(store.load("a-1").await.unwrap().is_none());
         store.save("a-1", &data, hour).await.unwrap();
