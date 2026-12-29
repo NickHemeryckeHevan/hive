@@ -47,6 +47,13 @@ jobs:
       - run: cargo check -p hive --no-default-features --features admin --locked
       - run: cargo check -p hive --no-default-features --features admin-uploads --locked
       - run: cargo check -p hive --no-default-features --features admin-webhook --locked
+      - run: cargo check -p hive --no-default-features --features shop,sqlite --locked
+      # The cart of the shop. Node runs TypeScript itself from version 24 on.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: node --test hexashop.test.ts
+        working-directory: crates/hexashop/web
       # The TypeScript client that the tests wrote.
       - run: npx --yes --package typescript@5 tsc --noEmit --strict --target es2022 --lib es2022,dom,dom.iterable --module esnext --moduleResolution bundler target/api.ts
       # A new project must work as it is.

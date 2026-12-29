@@ -1,6 +1,7 @@
 [workspace]
 resolver = "2"
 members = [
+    "crates/hexashop",
     "crates/hive",
     "crates/hive-core",
     "crates/hive-macros",
@@ -29,6 +30,7 @@ repository = "https://github.com/NickHemeryckeHevan/hive"
 description = "A modular, Flask-inspired async Rust backend framework built on tokio and hyper"
 
 [workspace.dependencies]
+hexashop = { path = "crates/hexashop", version = "0.1.0" }
 hive = { path = "crates/hive", version = "0.1.0" }
 hive-core = { path = "crates/hive-core", version = "0.1.0" }
 hive-macros = { path = "crates/hive-macros", version = "0.1.0" }

@@ -1,0 +1,25 @@
+[package]
+name = "hexashop"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "A small shop as a plugin of the admin panel of Hive"
+readme = "README.md"
+
+[dependencies]
+bytes.workspace = true
+form_urlencoded.workspace = true
+hive-admin = { workspace = true, features = ["outside"] }
+hive-core.workspace = true
+hive-db.workspace = true
+hive-macros.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+serde_urlencoded.workspace = true
+hive = { workspace = true, features = ["shop", "sqlite", "postgres"] }

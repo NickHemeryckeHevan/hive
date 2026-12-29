@@ -34,15 +34,28 @@ pub use hive_admin::{self, Admin, AdminStore, Front, ListQuery, MemoryTable, Pag
 #[cfg(feature = "admin")]
 pub use hive_macros::AdminModel;
 
+#[cfg(feature = "shop")]
+pub use hexashop::{self, Hexashop};
+
 #[cfg(feature = "compression")]
 pub use hive_compress::{self, Compression};
 
 #[cfg(feature = "docs")]
 pub use hive_docs::{self, ApiDocs};
 
-#[cfg(any(feature = "sqlite", feature = "postgres", feature = "jobs"))]
+#[cfg(any(
+    feature = "sqlite",
+    feature = "postgres",
+    feature = "jobs",
+    feature = "shop"
+))]
 pub use hive_db::{self, Db, DbError, Migrations, Param, Tx, db, params};
-#[cfg(any(feature = "sqlite", feature = "postgres", feature = "jobs"))]
+#[cfg(any(
+    feature = "sqlite",
+    feature = "postgres",
+    feature = "jobs",
+    feature = "shop"
+))]
 pub use hive_macros::migrations;
 
 #[cfg(feature = "jobs")]
@@ -90,15 +103,28 @@ pub mod prelude {
     #[cfg(feature = "admin")]
     pub use hive_macros::AdminModel;
 
+    #[cfg(feature = "shop")]
+    pub use hexashop::{self, Hexashop};
+
     #[cfg(feature = "compression")]
     pub use hive_compress::{self, Compression};
 
     #[cfg(feature = "docs")]
     pub use hive_docs::{self, ApiDocs};
 
-    #[cfg(any(feature = "sqlite", feature = "postgres", feature = "jobs"))]
+    #[cfg(any(
+        feature = "sqlite",
+        feature = "postgres",
+        feature = "jobs",
+        feature = "shop"
+    ))]
     pub use hive_db::{self, Db, DbError, Migrations, Param, Tx, db, params};
-    #[cfg(any(feature = "sqlite", feature = "postgres", feature = "jobs"))]
+    #[cfg(any(
+        feature = "sqlite",
+        feature = "postgres",
+        feature = "jobs",
+        feature = "shop"
+    ))]
     pub use hive_macros::migrations;
 
     #[cfg(feature = "jobs")]

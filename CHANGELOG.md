@@ -16,6 +16,9 @@
 - **Plugins that people upload** (feature `admin-uploads`, `Admin::uploads`): a `.wasm` file that runs in a
   sandbox, and only after someone with full rights saw what it asks for and said yes. The new crate
   `hive-plugin` is for making one; `examples/uploaded-plugin` is an example.
+- **Hexashop** (feature `shop`): a small shop as a plugin, with products, stock, orders, VAT, discount codes and
+  payments by Mollie, Stripe, bank transfer or at the counter, on SQLite or Postgres. `web/hexashop.ts` is the
+  cart for any frontend.
 - The pages of the panel have a stricter `Content-Security-Policy`.
 
 ## 0.1.0 (2026-12-29)

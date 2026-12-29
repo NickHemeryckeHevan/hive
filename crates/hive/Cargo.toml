@@ -20,6 +20,8 @@ admin = ["dep:hive-admin", "macros", "sessions"]
 admin-webhook = ["admin", "hive-admin/webhook"]
 # People can upload plugins in that panel. They run in a sandbox.
 admin-uploads = ["admin", "hive-admin/uploads"]
+# A small shop as a plugin for that panel. Also choose `sqlite` or `postgres`.
+shop = ["admin", "dep:hexashop", "dep:hive-db"]
 compression = ["dep:hive-compress"]
 docs = ["dep:hive-docs", "macros"]
 # The database helper, for one kind of database or both.
@@ -29,6 +31,7 @@ postgres = ["dep:hive-db", "hive-db/postgres", "macros"]
 jobs = ["dep:hive-jobs", "dep:hive-db", "macros"]
 
 [dependencies]
+hexashop = { workspace = true, optional = true }
 hive-core.workspace = true
 hive-macros = { workspace = true, optional = true }
 hive-session = { workspace = true, optional = true }

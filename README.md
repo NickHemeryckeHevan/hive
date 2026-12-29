@@ -491,6 +491,18 @@ your orders and may send data to its maker can send your orders there. So read w
 
 To make one, see [`crates/hive-plugin`](crates/hive-plugin/README.md).
 
+#### Hexashop, a small shop
+
+With the feature `shop`, and `sqlite` or `postgres`, the panel gets products, orders and discount codes, and
+your frontend a cart to order with:
+
+```rust
+Hexashop::new(db.clone()).panel(Admin::new())
+```
+
+People pay with Mollie, Stripe, a bank transfer or when they get their order. See
+[`crates/hexashop`](crates/hexashop/README.md).
+
 ---
 
 ## Configuration
@@ -571,6 +583,7 @@ To make one, see [`crates/hive-plugin`](crates/hive-plugin/README.md).
 | [`crates/hive-ws`](crates/hive-ws) | WebSocket routes |
 | [`crates/hive-admin`](crates/hive-admin) | Admin panel, only with the feature `admin` |
 | [`crates/hive-plugin`](crates/hive-plugin) | To make a plugin that people upload in the admin panel |
+| [`crates/hexashop`](crates/hexashop) | A small shop as a plugin of that panel, only with the feature `shop` |
 | [`crates/hive-compress`](crates/hive-compress) | Brotli and gzip |
 | [`crates/hive-docs`](crates/hive-docs) | API docs page, OpenAPI and the TypeScript client |
 | [`crates/hive-db`](crates/hive-db) | SQLite and Postgres, only with the features `sqlite` and `postgres` |
