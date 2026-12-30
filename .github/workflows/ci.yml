@@ -29,7 +29,7 @@ jobs:
       mongodb:
         image: mongo:8
         ports: ["27017:27017"]
-        options: --health-cmd "mongosh --quiet --eval 'db.runCommand({ ping: 1 })'" --health-interval 5s --health-retries 30
+        options: --health-cmd "mongosh --quiet --eval 'db.hello()'" --health-interval 5s --health-retries 30
     env:
       HIVE_TEST_POSTGRES: postgres://postgres:hive@127.0.0.1:5432/postgres
       HIVE_TEST_REDIS: redis://127.0.0.1:6379
