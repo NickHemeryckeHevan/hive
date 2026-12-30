@@ -28,6 +28,8 @@
 - **Nine more plugins** in `hive-extras`, each a feature of its own: a cookie question (`cookies`), a privacy overview (`privacy`), smaller
   pictures (`images`), translations (`languages`), a calendar (`calendar`), mail and a newsletter (`mail`, `newsletter`), a test copy
   of the site (`test-copy`), and looking in the database (`tables`).
+- **Staging** (feature `staging`): clients comment on a site that isn't live yet, with a picture of the page, and each comment is a
+  ticket on a board that shows who works on what, and since when.
 - **Cache** (features `cache` and `redis`): `cache().get_or(…)`, in memory or in Redis, also for sessions.
 - **MongoDB** (feature `mongodb`), with the official driver, and `MongoTable` for the panel.
 - `hive new --postgres`: a project on Postgres, with a `compose.yaml` that starts it.

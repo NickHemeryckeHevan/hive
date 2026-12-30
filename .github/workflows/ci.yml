@@ -69,6 +69,7 @@ jobs:
       - run: cargo check -p hive --no-default-features --features mail --locked
       - run: cargo check -p hive --no-default-features --features newsletter,postgres --locked
       - run: cargo check -p hive --no-default-features --features test-copy,sqlite --locked
+      - run: cargo check -p hive --no-default-features --features staging,sqlite --locked
       - run: cargo check -p hive --no-default-features --features tables,sqlite --locked
       - run: cargo check -p hive --no-default-features --features tables,sqlite,mongodb --locked
       - run: cargo check -p hive --no-default-features --features cache --locked

@@ -7,7 +7,7 @@
 use hive::hexashop::{Hexashop, Product};
 use hive::hive_extras::{
     Backup, Calendar, Cookies, Form, Forms, Images, Mail, Newsletter, Privacy, Seo, SitePage,
-    Tables, TestCopy, Translations,
+    Staging, Tables, TestCopy, Translations,
 };
 use hive::prelude::*;
 
@@ -105,6 +105,7 @@ async fn main() {
         .plugin(texts.clone())
         .plugin(mail.clone())
         .plugin(TestCopy::new("data/test").database(db.clone()))
+        .plugin(Staging::new(db.clone()))
         .plugin(Tables::new(db.clone()).may_change());
     let admin = Calendar::new(db.clone()).panel(admin);
     let admin = Newsletter::new(db.clone(), mail).panel(admin);

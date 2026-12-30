@@ -25,6 +25,7 @@ mail = ["panel", "dep:lettre"]
 newsletter = ["mail", "dep:chrono", "dep:form_urlencoded", "dep:hive-db", "dep:hive-macros", "dep:uuid"]
 copy = ["panel", "dep:hive-db"]
 tables = ["panel", "dep:form_urlencoded", "dep:hive-db"]
+staging = ["panel", "dep:chrono", "dep:cookie", "dep:hive-db", "dep:uuid"]
 # With `tables`: also the collections of MongoDB.
 mongodb = ["dep:hive-mongo"]
 # Only what opens a backup, for the command line.
@@ -70,7 +71,7 @@ serde_json.workspace = true
 tokio.workspace = true
 hive = { workspace = true, features = [
     "backup", "calendar", "cookies", "forms", "images", "languages", "mail", "newsletter", "mongodb", "privacy", "seo",
-    "shop", "tables", "test-copy", "sqlite", "postgres",
+    "shop", "staging", "tables", "test-copy", "sqlite", "postgres",
 ] }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 uuid.workspace = true

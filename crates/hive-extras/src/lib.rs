@@ -24,6 +24,8 @@ mod newsletter;
 mod privacy;
 #[cfg(feature = "seo")]
 mod seo;
+#[cfg(feature = "staging")]
+mod staging;
 #[cfg(feature = "tables")]
 mod tables;
 #[cfg(feature = "panel")]
@@ -53,5 +55,7 @@ pub use newsletter::Newsletter;
 pub use privacy::Privacy;
 #[cfg(feature = "seo")]
 pub use seo::{Seo, SitePage};
+#[cfg(feature = "staging")]
+pub use staging::Staging;
 #[cfg(feature = "tables")]
 pub use tables::Tables;

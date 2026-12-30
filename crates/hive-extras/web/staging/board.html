@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Comments and who works on them</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="../panel.css">
+<link rel="stylesheet" href="board.css">
+<script type="module" src="board.js"></script>
+</head>
+<body>
+<main class="hive-admin">
+  <nav class="views" aria-label="Views">
+    <button type="button" data-view="board">Board</button>
+    <button type="button" data-view="who">Who and when</button>
+    <button type="button" data-view="links">Who may comment</button>
+    <button type="button" class="main" data-view="add">New ticket</button>
+  </nav>
+  <p id="said" role="status"></p>
+  <div id="view"></div>
+</main>
+</body>
+</html>

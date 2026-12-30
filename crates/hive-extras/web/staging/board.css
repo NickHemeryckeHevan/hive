@@ -1,0 +1,50 @@
+/* The board of the staging plugin, on top of panel.css. */
+html { background: #f3f6f4; }
+body { margin: 0; padding: 3px; font: 16px/1.5 system-ui, sans-serif; color: #1b2422; color-scheme: light; }
+.hive-admin { min-height: 0; background: none; }
+.hive-admin p { margin: 6px 0; }
+.views { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
+.hive-admin .views button[aria-current=page]:not(.main) { background: var(--sage); border-color: var(--moss); }
+.views .main { margin-left: auto; }
+#said:empty { display: none; }
+#said { padding: 10px 14px; border-radius: 8px; color: #96301a; background: #fdeee9; }
+.small { font-size: 14px; color: var(--soft); }
+.small b { color: #1b2422; }
+.late { color: #96301a; font-weight: 600; }
+.board { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; align-items: start; }
+.column { min-height: 220px; padding: 12px; border-radius: 10px; background: #e6ecea; }
+.column.over { box-shadow: inset 0 0 0 2px #1f6656; }
+.hive-admin .column h2 { margin: 0 0 10px; font-size: 16px; }
+.column h2 span { font-weight: 400; color: var(--soft); }
+.hive-admin :is(.board, details, .log, .links) ul, .hive-admin ul:is(.log, .links) { margin: 0; padding: 0; list-style: none; }
+.ticket { margin-bottom: 10px; padding: 12px; border-radius: 8px; background: #fff; box-shadow: 0 1px 2px #0f19162b; cursor: grab; overflow-wrap: anywhere; }
+.hive-admin .ticket .text { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 4; color: #1b2422; text-decoration: none; }
+.hive-admin .ticket .text:hover { text-decoration: underline; }
+.hive-admin .ticket button { min-height: 36px; margin-top: 4px; padding: 4px 12px; font-size: 14px; }
+.tag { margin-left: 6px; padding: 1px 7px; border-radius: 9px; background: #e6ecea; font-size: 13px; }
+.tag.is-high { color: #7d2410; background: #fbdcd2; }
+.one { display: grid; grid-template-columns: minmax(0, 1fr) 280px; gap: 14px; align-items: start; }
+.hive-admin .one .card { max-width: none; margin: 0; padding: 18px; }
+.one label, form label { display: block; margin: 10px 0; }
+.words { white-space: pre-line; overflow-wrap: anywhere; }
+.picture { position: relative; width: fit-content; max-width: 100%; margin: 12px 0; }
+.picture img { display: block; max-width: 100%; border: 1px solid #cfd8d4; border-radius: 6px; }
+.pointed { position: absolute; box-sizing: border-box; border: 3px solid #e0562f; border-radius: 3px; box-shadow: 0 0 0 1px #fff; }
+dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 14px; margin: 14px 0 0; font-size: 14px; }
+dt { color: var(--soft); }
+dd { margin: 0; overflow-wrap: anywhere; }
+.log li { padding: 8px 0; border-top: 1px solid #dde4e1; }
+.check { display: flex !important; align-items: center; gap: 8px; }
+.hive-admin .check input { width: 20px; min-height: 20px; }
+.hive-admin .person { max-width: none; margin-bottom: 12px; padding: 18px; }
+.hive-admin .person h2 { margin: 0 0 6px; font-size: 18px; }
+.days { margin-top: 14px; overflow: hidden; }
+.names { display: grid; grid-template-columns: repeat(14, 1fr); margin-bottom: 6px; border-bottom: 1px solid #cfd8d4; font-size: 13px; color: var(--soft); }
+.hive-admin .work { display: block; box-sizing: border-box; min-height: 0; margin-bottom: 3px; padding: 1px 6px; border-radius: 5px; color: #1b2422; background: #c4dcd2; font-size: 13px; text-decoration: none; white-space: nowrap; }
+.hive-admin .work.is-busy { color: #fff; background: #1f6656; }
+.invite { display: flex; flex-wrap: wrap; align-items: end; gap: 10px; }
+.invite label { flex: 1; min-width: 200px; margin: 0; }
+.links li { display: grid; grid-template-columns: 160px minmax(0, 1fr) auto auto; align-items: center; gap: 10px; padding: 10px 0; border-top: 1px solid #dde4e1; overflow-wrap: anywhere; }
+.links { margin-top: 16px !important; }
+@media (max-width: 60rem) { .board { grid-template-columns: repeat(2, minmax(0, 1fr)); } .one { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 36rem) { .board { grid-template-columns: minmax(0, 1fr); } .column { min-height: 0; } .links li { grid-template-columns: 1fr 1fr; } .links li :is(b, input) { grid-column: 1 / -1; } }

@@ -37,6 +37,8 @@ mail = ["admin", "dep:hive-extras", "hive-extras/mail"]
 newsletter = ["mail", "dep:hive-db", "hive-extras/newsletter"]
 # Look in the database from the panel: `sqlite`, `postgres` and `mongodb`.
 tables = ["admin", "dep:hive-extras", "dep:hive-db", "hive-extras/tables"]
+# Clients comment on a site that is not live yet, and the makers get a board.
+staging = ["admin", "dep:hive-extras", "dep:hive-db", "hive-extras/staging"]
 test-copy = ["admin", "dep:hive-extras", "dep:hive-db", "hive-extras/copy"]
 # Remember what takes long to make: in memory, or with `redis` in Redis.
 cache = ["dep:hive-cache"]

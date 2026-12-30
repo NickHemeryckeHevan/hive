@@ -16,6 +16,7 @@ you don't choose isn't in your program:
 | [`Mail`](#mail-and-newsletter) | `mail` | Sends mail by your own mail server |
 | [`Newsletter`](#mail-and-newsletter) | `newsletter` | People sign up, and you write to them from the panel |
 | [`TestCopy`](#a-test-copy) | `test-copy` | A second copy of the site to try things in |
+| [`Staging`](#staging) | `staging` | Clients comment on a site that isn't live yet, with a picture, and you see it on a board |
 | [`Tables`](#tables) | `tables` | Look in the database, and ask it questions in SQL |
 
 ```toml
@@ -281,6 +282,69 @@ fn panel(db: Db) -> Admin {
 One button starts the same program next to the real one, with a copy of its data, at a port of its own. In it, plugins that send
 something or cost money are off, the secrets of the panel are left out, and only people who log in to the panel can see it. In your own
 code, `is_test_copy()` says where you are. It works with SQLite, on a server where the app may start programs.
+
+## Staging
+
+For a site that isn't live yet. Your client sees something, presses "Comment", takes a picture of the page, marks what they
+mean and writes it down. In the panel it is a ticket on a board, so everybody sees who works on what, and since when.
+
+```rust
+use hive::hive_extras::Staging;
+use hive::prelude::*;
+
+fn panel(db: Db) -> Admin {
+    Admin::new().plugin(Staging::new(db))
+}
+# panel(Db::memory());
+```
+
+Switch it on under Plugins, and make a link for each person under Staging, "Who may comment". The link opens the site and
+shows the button. Without a link, people don't see the site at all. You can switch that off. `/health` always answers, and
+search engines are told to stay away.
+
+The board has four columns: To do, Doing, To check and Done. Drag a ticket, or press Start: from then on it is yours. "Who and
+when" shows what each person works on, and the last 14 days. In "To check" the client gets two buttons on the site: "This is good"
+and "Not yet". Your notes stay in the panel, unless you tick "The client sees this".
+
+The browser asks people before it gives a picture of the tab. Where it can't make one, such as on a phone, they choose a picture.
+
+### From your own frontend
+
+On pages that Hive sends, the button is there by itself. A frontend at another address needs one line:
+
+```html
+<script src="https://staging.example.com/_p/staging/button.js" defer></script>
+```
+
+Fill in that address in the plugin's settings, so the links go there, and allow it: `app.with(Cors::allow("https://www.example.com"))`.
+People who aren't logged in and have no link don't see the button. Hive can't close a site that it doesn't send itself.
+
+Want your own button? Switch "Show the button on every page" off, load the same file, and give your button `data-hive-staging`, or call
+`hiveStaging.open()`. `await hiveStaging.shoot()` gives a picture, and `await hiveStaging.send({ text, picture })` sends a comment.
+
+Or use no script of ours, only the address:
+
+```js
+await fetch('/_p/staging/comment', {
+  method: 'POST',
+  headers: { 'content-type': 'application/json' },
+  body: JSON.stringify({ text: 'This button should be green', page: location.pathname }),
+}) // { "number": 12 }
+```
+
+| Address | What it does |
+| --- | --- |
+| `GET /_p/staging/me` | Who is here: `{ "name": "Anna" }`, or `null` |
+| `GET /_p/staging/comments?page=/shop` | The comments on a page, with your answers |
+| `POST /_p/staging/comment` | A new one: `text`, and if you like `page`, `picture` (a `data:` address of a PNG, JPEG or WebP, at most 8 MB), `area` (`x`, `y`, `w`, `h`, from 0 to 1) and `element` |
+| `POST /_p/staging/answer` | `{ "number": 12, "good": true }`, or `false` with a `text` |
+
+At another address, send what comes after `?review=` in the link along as `Authorization: Bearer …`. Our script does that by itself.
+
+Your code can listen to `staging.comment` and `staging.moved`, for example with the `Webhook` plugin. What is done is deleted after 90 days, or
+as many as you choose.
+
+Use it on the database of the staging server itself. A [test copy](#a-test-copy) is made new each time, and then the comments in it are gone.
 
 ## Tables
 

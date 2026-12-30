@@ -1,0 +1,38 @@
+/* The comment button. It is in a shadow root: the styles of the site don't reach it, and these don't reach the site. */
+:host { all: initial; }
+:host([hidden]), [hidden] { display: none !important; }
+* { box-sizing: border-box; }
+button, textarea { font: inherit; color: inherit; }
+.open, .box { font: 16px/1.5 system-ui, sans-serif; color: #1b2422; color-scheme: light; }
+.open { position: fixed; right: 20px; bottom: 20px; z-index: 2147483647; display: flex; align-items: center; gap: 8px; min-height: 48px; padding: 0 20px; border: 0; border-radius: 24px; color: #fff; background: #1f6656; font-weight: 600; box-shadow: 0 4px 16px #0f19164d; cursor: pointer; }
+.open:hover { background: #174d41; }
+.count { min-width: 24px; padding: 0 7px; border-radius: 12px; color: #1b2422; background: #ffd58a; font-size: 14px; text-align: center; }
+:is(button, textarea):focus-visible { outline: 3px solid #e0562f; outline-offset: 2px; }
+.box { width: min(720px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); padding: 22px; border: 0; border-radius: 14px; background: #fff; overflow: auto; box-shadow: 0 12px 48px #0f191666; }
+.box::backdrop { background: #0f191680; }
+.top { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
+h2 { margin: 0; font-size: 22px; line-height: 1.25; }
+h3 { margin: 22px 0 8px; font-size: 16px; }
+p { margin: 6px 0; }
+.ways { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 12px; }
+.box button { min-height: 44px; padding: 0 16px; border: 1px solid #aebbb6; border-radius: 9px; background: #fff; cursor: pointer; }
+.box button:hover { background: #edf3f1; }
+.box button.main { border-color: #1f6656; color: #fff; background: #1f6656; font-weight: 600; }
+.box button.main:hover { background: #174d41; }
+.box button.plain { padding: 0 8px; border-color: transparent; color: #1f6656; }
+.box button:disabled { opacity: .55; cursor: default; }
+.picture canvas { display: block; max-width: 100%; max-height: 50vh; border: 1px solid #cfd8d4; border-radius: 8px; cursor: crosshair; touch-action: none; }
+label { display: block; margin-top: 14px; font-weight: 600; }
+textarea { display: block; width: 100%; margin-top: 6px; padding: 10px 12px; border: 1px solid #83928c; border-radius: 9px; background: #fff; font-weight: 400; resize: vertical; }
+.said, .wrong { min-height: 1.5em; color: #96301a; }
+.wrong { flex-basis: 100%; }
+article { padding: 12px 0; border-top: 1px solid #dde4e1; }
+.text { white-space: pre-line; overflow-wrap: anywhere; }
+.answer { padding-left: 12px; border-left: 3px solid #cfe3db; white-space: pre-line; overflow-wrap: anywhere; }
+.state { padding: 2px 9px; border-radius: 11px; background: #e9eeec; font-size: 14px; }
+.is-check .state { background: #ffe4b0; }
+.is-doing .state { background: #d8e8f7; }
+.is-done .state { background: #d5ecdf; }
+.ways form { flex: 1; }
+.ways form .main { margin-top: 8px; }
+@media print { .open { display: none; } }

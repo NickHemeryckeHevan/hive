@@ -553,7 +553,7 @@ People pay with Mollie, Stripe, a bank transfer or when they get their order. Se
 #### Ready-made plugins
 
 Each is a feature of its own: `forms` that people make in the panel, `seo`, `backup`, `cookies`, `privacy`, `images` that load fast,
-`languages`, `calendar`, `mail`, `newsletter`, `test-copy`, and `tables` to look in the database. See
+`languages`, `calendar`, `mail`, `newsletter`, `test-copy`, `staging` for comments of clients on a board, and `tables` to look in the database. See
 [`crates/hive-extras`](crates/hive-extras/README.md).
 
 ---

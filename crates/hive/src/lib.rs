@@ -54,6 +54,7 @@ pub use hive_compress::{self, Compression};
     feature = "mail",
     feature = "privacy",
     feature = "seo",
+    feature = "staging",
     feature = "tables",
     feature = "test-copy"
 ))]
