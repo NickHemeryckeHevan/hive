@@ -7,7 +7,7 @@
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
-use hive::hive_admin::plugins::{Maintenance, Redirects, Webhook};
+use hive::hive_admin::plugins::{Maintenance, Redirects, SignIn, Undo, Webhook};
 use hive::hive_admin::{Cell, Ctx, Head, Plugin, PluginInfo, Screen, Setting, Settings, Uploads};
 use hive::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -196,7 +196,7 @@ fn sale(id: i64, customer: &str, status: &str, total: f64, ordered_on: &str) -> 
     }
 }
 
-fn panel(front: Front, orders: Orders, uploads: Uploads) -> Admin {
+fn panel(front: Front, orders: Orders, uploads: Uploads, undo: Undo) -> Admin {
     let product = |id, name: &str, price, stock| Product {
         id,
         name: name.into(),
@@ -267,6 +267,8 @@ fn panel(front: Front, orders: Orders, uploads: Uploads) -> Admin {
         .plugin(Maintenance::new())
         .plugin(Verification)
         .plugin(Webhook::new())
+        .plugin(undo)
+        .plugin(SignIn::new())
         .plugin(Sign::default())
         // `examples/uploaded-plugin` is one to try.
         .uploads(uploads)
@@ -293,11 +295,13 @@ fn app(front: Front, config: Config) -> App {
     })));
     let folder = config.get("ADMIN_UPLOADS").and_then(|v| v.as_str());
     let uploads = Uploads::new(folder.unwrap_or("data/plugins"));
+    let history = config.get("ADMIN_HISTORY").and_then(|v| v.as_str());
+    let undo = Undo::at(history.unwrap_or("data/admin-history.json"));
     App::new()
         .config(config)
         .state(Orders::clone(&orders))
         .with(SessionConfig::default())
-        .with(panel(front, orders, uploads))
+        .with(panel(front, orders, uploads, undo))
 }
 
 #[tokio::main]
@@ -328,7 +332,8 @@ mod tests {
             .set("SECRET_KEY", "test")
             .set("ADMIN_PASSWORD", "test")
             .set("ADMIN_PLUGINS_FILE", "/nonexistent/plugins.json")
-            .set("ADMIN_UPLOADS", "/nonexistent/plugins");
+            .set("ADMIN_UPLOADS", "/nonexistent/plugins")
+            .set("ADMIN_HISTORY", "/nonexistent/history.json");
         let c = TestClient::from_app(app(Front::Static, config));
         c.post("/order")
             .form(&[("customer", "Nadia")])

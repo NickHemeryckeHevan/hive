@@ -43,7 +43,7 @@ const title = computed(() => titleOf(props.state))
     <Messages :state="state" />
     <form method="post" data-do="delete" class="card">
       <ul><li v-for="item in view.doomed.items" :key="item.id">{{ item.title }}</li></ul>
-      <p>This can't be undone.</p>
+      <p>{{ view.doomed.warning }}</p>
       <div class="actions"><button class="danger" :disabled="state.busy">Delete</button> <a :href="view.doomed.list_url">Keep</a></div>
     </form>
   </template>

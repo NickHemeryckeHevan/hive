@@ -7,7 +7,7 @@
   <ul>
   {% for item in items %}<li>{{ item.title }}<input type="hidden" name="id" value="{{ item.id }}"></li>{% endfor %}
   </ul>
-  <p>This can't be undone.</p>
+  <p>{{ warning }}</p>
   <div class="actions"><button class="danger">Delete</button> <a href="{{ list_url }}">Keep</a></div>
 </form>
 {% endblock %}

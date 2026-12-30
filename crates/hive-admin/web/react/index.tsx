@@ -2,7 +2,7 @@
 import { Fragment, createContext, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import type { ComponentType, ReactNode } from 'react'
 import {
-  Admin, cellClass, countOf, editorKeys, fieldLook, iconPath, jobLine, menuOf, shortCount, tickAll, titleOf,
+  Admin, cellClass, countOf, editorKeys, fieldLook, iconPath, jobLine, menuOf, shortCount, tickAll, titleOf, wayUrl,
 } from '../core'
 import type { Cell, Doomed, Form, Input, List, Person, Plugin, Screen, State, Store, Uploads } from '../core'
 import '../core/admin.css'
@@ -45,7 +45,8 @@ const Badge = ({ n }: { n: number | null }) =>
   n ? <b className="badge">{shortCount(n)}<span className="sr"> waiting</span></b> : null
 
 const Messages = ({ state }: { state: State }) => <>
-  {state.notice && <p className="notice" role="status">{state.notice}</p>}
+  {state.notice && <div className="notice" role="status"><span>{state.notice}</span>
+    {state.undo && <form method="post" data-do="undo" data-key={state.undo}><button>Undo</button></form>}</div>}
   {state.problem && <p className="problem" role="alert">{state.problem}</p>}
 </>
 
@@ -69,6 +70,8 @@ function Login({ state }: { state: State }) {
           <input id="password" name="password" type="password" autoComplete="current-password" required /></div>
         <button className="main">Log in</button>
       </form>
+      {!!state.me?.ways.length && <div className="ways">{state.me.ways.map((way) =>
+        <a key={way.key} className={`button way ${way.key}`} href={wayUrl(way)} data-leave="">{way.label}</a>)}</div>}
     </main>
   )
 }
@@ -279,7 +282,7 @@ function Delete({ state, doomed }: { state: State; doomed: Doomed }) {
     <Messages state={state} />
     <form method="post" data-do="delete" className="card">
       <ul>{doomed.items.map((item) => <li key={item.id}>{item.title}</li>)}</ul>
-      <p>This can't be undone.</p>
+      <p>{doomed.warning}</p>
       <div className="actions"><button className="danger" disabled={state.busy}>Delete</button> <a href={doomed.list_url}>Keep</a></div>
     </form>
   </>

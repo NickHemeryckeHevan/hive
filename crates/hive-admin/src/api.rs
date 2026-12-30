@@ -16,9 +16,11 @@ use serde_json::{Map, Value};
 
 use crate::Model;
 use crate::auth::Person;
+use crate::front::take_problem;
 use crate::model::{Item, Kind, text_of};
 use crate::panel::{Input, Pairs, Panel, Saved, check_origin, ids_of};
 use crate::registry::{Change, NOT_YET};
+use crate::undo::Notice;
 
 #[derive(Deserialize)]
 struct LoginBody {
@@ -93,8 +95,8 @@ fn refused(problem: Option<String>, inputs: Vec<Input>) -> Response {
         .with_status(StatusCode::UNPROCESSABLE_ENTITY)
 }
 
-fn done(notice: String) -> Response {
-    json!({ "notice": notice }).into_response()
+fn done(notice: impl Into<Notice>) -> Response {
+    json!(notice.into()).into_response()
 }
 
 /// Let someone in or not, then answer. Every address but `me` and `login` starts with this.
@@ -121,7 +123,7 @@ fn or_json(answer: Reply) -> Reply {
 
 /// Who is here. Not an error if nobody is: the front asks this first, also to show the login.
 async fn me(panel: &Panel) -> Reply {
-    let who = panel.auth.person().await;
+    let who = panel.person_here().await;
     let about = who.as_ref().map(|who| panel.about_account(who));
     Ok(json!({
         "title": panel.title,
@@ -130,6 +132,8 @@ async fn me(panel: &Panel) -> Reply {
         "about": about,
         "login_url": panel.auth.login_url(),
         "can_log_out": panel.auth.login_url().is_none(),
+        "ways": panel.ways(),
+        "problem": take_problem(),
     })
     .into_response())
 }
@@ -269,6 +273,17 @@ pub(crate) fn add_routes(blueprint: Blueprint, panel: &Arc<Panel>) -> Blueprint 
             let body: DeleteBody = req.json().await?;
             let ids: Vec<&str> = body.ids.iter().map(String::as_str).collect();
             delete(&panel, &who, model, &ids).await
+        }
+    );
+    let bp = route!(
+        bp,
+        "/api/undo/<id>",
+        [POST],
+        "api_undo",
+        |panel, who, p, _r| {
+            let id: String = p.get("id")?;
+            let (notice, _) = panel.undo(&who.name, &id).await?;
+            Ok(done(notice))
         }
     );
     let bp = route!(
@@ -443,7 +458,7 @@ async fn delete(panel: &Panel, who: &Person, model: &Model, ids: &[&str]) -> Rep
     if doomed.items.is_empty() {
         return Err(HttpError::not_found("Those items no longer exist."));
     }
-    panel.delete(who, model, &doomed).await.map(done)
+    panel.delete(who, model, doomed).await.map(done)
 }
 
 async fn change_plugin(panel: &Panel, who: &Person, key: &str, req: Request) -> Reply {

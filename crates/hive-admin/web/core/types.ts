@@ -8,7 +8,13 @@ export interface Me {
   /** The app's own login page, if it has one. */
   login_url: string | null
   can_log_out: boolean
+  /** Buttons for the login page, next to the name and password. */
+  ways: Way[]
+  /** Why logging in with one of those did not work; only the first time you ask. */
+  problem: string | null
 }
+
+export interface Way { key: 'google' | 'microsoft'; label: string; url: string }
 
 export interface Cell {
   key: string
@@ -72,7 +78,7 @@ export interface Form {
   problem: string | null
 }
 
-export interface Doomed { model: Model; list_url: string; items: { id: string; title: string }[] }
+export interface Doomed { model: Model; list_url: string; items: { id: string; title: string }[]; warning: string }
 
 export interface Plugin {
   key: string

@@ -1,7 +1,7 @@
 // The panel without a framework: where you are, what is shown, and what a click or a form does.
 // A front only draws `state`. It uses plain links and forms; this file catches them.
 import { Api, Refused } from './api'
-import type { Cell, Doomed, Form, Home, Input, Job, List, Me, Person, Plugin, Screen, Store } from './types'
+import type { Cell, Doomed, Form, Home, Input, Job, List, Me, Person, Plugin, Screen, Store, Way } from './types'
 
 /** What stands on the screen. `id` changes with every new one, so a front can start a form afresh. */
 export type View = { id: number } & (
@@ -29,6 +29,8 @@ export interface State {
   view: View
   /** What went well. */
   notice: string | null
+  /** The id of the change that the notice is about, if it can be undone. */
+  undo: string | null
   /** What went wrong with the last form or switch. */
   problem: string | null
   busy: boolean
@@ -37,10 +39,15 @@ export interface State {
 /** What a form does is in its `data-do`; `data-key` names the plugin or the upload. */
 export type Action =
   'login' | 'logout' | 'save' | 'delete' | 'switch' | 'settings' | 'run' | 'try' | 'put-back' | 'find' | 'erase'
-  | 'upload' | 'answer' | 'remove'
+  | 'upload' | 'answer' | 'remove' | 'undo'
 
 // What is left of View after taking away its id, for each kind apart.
 type Screens = View extends infer V ? (V extends { id: number } ? Omit<V, 'id'> : never) : never
+
+/** What went well: in words, or with the id to undo it. */
+type Said = string | { notice: string; undo?: string } | null
+const said = (what: Said) =>
+  typeof what === 'string' || !what ? { notice: what, undo: null } : { notice: what.notice, undo: what.undo ?? null }
 
 export class Admin {
   readonly url: string
@@ -58,7 +65,7 @@ export class Admin {
     this.api = new Api(this.url)
     this.own = options.own ?? (() => false)
     this.state = {
-      me: null, home: null, path: '', view: { id: 0, kind: 'loading' }, notice: null, problem: null, busy: false,
+      me: null, home: null, path: '', view: { id: 0, kind: 'loading' }, notice: null, undo: null, problem: null, busy: false,
     }
   }
 
@@ -102,7 +109,7 @@ export class Admin {
   }
 
   /** Go to an address of the panel. */
-  go(href: string, notice: string | null = null) {
+  go(href: string, notice: Said = null) {
     const to = new URL(href, location.href)
     if (to.href !== location.href) history.pushState(null, '', to)
     void this.load(notice).then(() => {
@@ -118,7 +125,7 @@ export class Admin {
   }
 
   /** Read again what this address shows. */
-  async load(notice: string | null = null): Promise<void> {
+  async load(notice: Said = null): Promise<void> {
     const mine = ++this.asked
     this.loading?.abort()
     const stop = this.loading = new AbortController()
@@ -127,19 +134,19 @@ export class Admin {
       const me = this.state.me?.user ? this.state.me : await this.api.get<Me>('me', stop.signal)
       if (!me.user) {
         if (me.login_url) return this.toOwnLogin(me.login_url)
-        if (mine === this.asked) this.show({ kind: 'login' }, { me, home: null, notice, busy: false })
+        if (mine === this.asked) this.show({ kind: 'login' }, { me, home: null, ...said(notice), problem: me.problem, busy: false })
         return
       }
       // The numbers in the menu can be different after every change.
       const home = await this.api.get<Home>('cells', stop.signal)
       const view = await this.read(home, stop.signal)
       if (mine !== this.asked) return
-      this.show(view, { me, home, path: location.pathname, notice, busy: false })
+      this.show(view, { me, home, path: location.pathname, ...said(notice), busy: false })
       if (view.kind === 'home') remembered(() => sessionStorage.setItem(SETTLED, '1'))
     } catch (e) {
       if (mine !== this.asked) return
       if (this.isLoggedOut(e)) return this.load('You were away for a while. Log in again.')
-      this.show({ kind: 'problem', message: messageOf(e) }, { path: location.pathname, notice: null, busy: false })
+      this.show({ kind: 'problem', message: messageOf(e) }, { path: location.pathname, ...said(null), busy: false })
     }
   }
 
@@ -200,7 +207,8 @@ export class Admin {
   private clicked(e: MouseEvent) {
     const link = (e.target as Element).closest?.('a')
     if (!link || e.defaultPrevented || e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return
-    if (link.target || link.hasAttribute('download') || link.origin !== location.origin) return
+    // `data-leave`: to another site, by way of the server.
+    if (link.target || 'leave' in link.dataset || link.hasAttribute('download') || link.origin !== location.origin) return
     if (link.pathname !== this.url && !link.pathname.startsWith(`${this.url}/`)) return
     e.preventDefault()
     closeMenu()
@@ -227,11 +235,11 @@ export class Admin {
   /** Do what a form asks. A form that is refused stays as it is, with what is wrong beside it. */
   async act(action: Action, filled: FormData, key = ''): Promise<void> {
     if (this.state.busy) return
-    this.set({ busy: true, problem: null, notice: null })
+    this.set({ busy: true, problem: null, ...said(null) })
     const text = (name: string) => String(filled.get(name) ?? '')
     const plugin = `plugins/${encodeURIComponent(key)}`
     const send = (method: string, path: string, body?: unknown) =>
-      this.api.send<{ notice: string }>(method, path, body)
+      this.api.send<{ notice: string; undo?: string }>(method, path, body)
     try {
       const { view } = this.state
       if (action === 'login') {
@@ -243,6 +251,8 @@ export class Admin {
         this.state = { ...this.state, me: null }
         history.pushState(null, '', `${this.url}/`)
         await this.load(notice)
+      } else if (action === 'undo') {
+        await this.load(await send('POST', `undo/${encodeURIComponent(key)}`))
       } else if (action === 'switch') {
         const { notice } = await send('PUT', plugin, { on: text('on') === 'true' })
         await this.load(notice)
@@ -279,11 +289,11 @@ export class Admin {
         const { form } = view
         const path = `models/${form.model.slug}/${form.new ? 'items' : `item${location.search}`}`
         const values = valuesOf(form.inputs, filled)
-        const { notice } = await send(form.new ? 'POST' : 'PUT', path, { values })
+        const notice = await send(form.new ? 'POST' : 'PUT', path, { values })
         this.go(filled.has('_another') ? `${form.list_url}add` : form.list_url, notice)
       } else if (action === 'delete' && view.kind === 'delete') {
         const { model, items, list_url } = view.doomed
-        const { notice } = await send('POST', `models/${model.slug}/delete`, { ids: items.map((i) => i.id) })
+        const notice = await send('POST', `models/${model.slug}/delete`, { ids: items.map((i) => i.id) })
         this.go(list_url, notice)
       } else {
         this.set({ busy: false })
@@ -421,6 +431,10 @@ export function fieldLook(i: Input): FieldLook {
     fixed: i.kind === 'bool' ? (i.value === 'true' ? 'Yes' : 'No') : i.value || '–',
   }
 }
+
+/** Where a button to log in with another account goes; afterwards people are where they wanted to be. */
+export const wayUrl = (way: Way): string =>
+  `${way.url}?${new URLSearchParams({ next: location.pathname + location.search })}`
 
 /** Keys of a field editor to look for, the most precise first: "orders.status", then "status". */
 export function editorKeys(owner: string, input: Input): string[] {

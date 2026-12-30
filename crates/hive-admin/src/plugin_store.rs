@@ -20,6 +20,19 @@ pub struct PluginData {
     /// Plugins that people uploaded, and uploads that wait for a yes.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub uploaded: Vec<UploadedPlugin>,
+    /// The accounts of Google and Microsoft that logged in, by way and address: `google ada@…`.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub signed_in: BTreeMap<String, SignedIn>,
+}
+
+/// The account behind an email address.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SignedIn {
+    /// What never changes about the account.
+    pub id: String,
+    /// The organization it belongs to, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub domain: Option<String>,
 }
 
 /// A plugin that someone uploaded. The file itself is in the folder for uploads.

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount, setContext, untrack } from 'svelte'
-  import { Admin, cellClass, menuOf, shortCount } from '../core'
+  import { Admin, cellClass, menuOf, shortCount, wayUrl } from '../core'
   import type { HiveAdminProps } from './index'
   import Icon from './Icon.svelte'
   import Messages from './Messages.svelte'
@@ -38,6 +38,11 @@
           <input id="password" name="password" type="password" autocomplete="current-password" required></div>
         <button class="main">Log in</button>
       </form>
+      {#if me.ways.length}
+        <div class="ways">
+          {#each me.ways as way (way.key)}<a class="button way {way.key}" href={wayUrl(way)} data-leave>{way.label}</a>{/each}
+        </div>
+      {/if}
     </main>
   {:else if now.view.kind === 'home' && now.home}
     <div class="home">

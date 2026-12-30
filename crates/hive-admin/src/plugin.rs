@@ -594,7 +594,7 @@ impl Setting {
 pub struct Settings(BTreeMap<String, String>);
 
 impl Settings {
-    #[cfg(feature = "uploads")]
+    #[cfg(any(feature = "uploads", all(test, feature = "sign-in")))]
     pub(crate) fn all(&self) -> &BTreeMap<String, String> {
         &self.0
     }

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, provide, shallowRef, useTemplateRef } from 'vue'
-import { Admin, cellClass, menuOf, shortCount } from '../core'
+import { Admin, cellClass, menuOf, shortCount, wayUrl } from '../core'
 import type { HiveAdminProps } from './index'
 import Icon from './Icon.vue'
 import Messages from './Messages.vue'
@@ -31,6 +31,9 @@ onUnmounted(() => { for (const stop of stops) stop() })
           <input id="password" name="password" type="password" autocomplete="current-password" required></div>
         <button class="main">Log in</button>
       </form>
+      <div v-if="state.me.ways.length" class="ways">
+        <a v-for="way in state.me.ways" :key="way.key" class="button way" :class="way.key" :href="wayUrl(way)" data-leave>{{ way.label }}</a>
+      </div>
     </main>
 
     <div v-else-if="state.view.kind === 'home' && state.home" class="home">

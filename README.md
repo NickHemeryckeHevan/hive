@@ -374,12 +374,14 @@ Every front has a small example: [`examples/admin`](examples/admin).
 Extra features that people switch on in the panel. They are part of your program:
 
 ```rust
-use hive::hive_admin::plugins::{Maintenance, Redirects, Webhook};
+use hive::hive_admin::plugins::{Maintenance, Redirects, SignIn, Undo, Webhook};
 
 Admin::new()
     .plugin(Redirects::new())
     .plugin(Maintenance::new())
+    .plugin(Undo::new())
     .plugin(Webhook::new()) // feature `admin-webhook`
+    .plugin(SignIn::new()) // feature `admin-sign-in`
     .event("order.created", "Someone ordered") // for lists to choose from
 ```
 
@@ -463,6 +465,38 @@ impl Plugin for Newsletter {
 - **Webhook**: posts events as JSON to an https address on the public internet. To check that one is
   real, compare `Hive-Signature` with `sha256=` and the hexadecimal HMAC-SHA256, with your secret as
   the key, of the `Hive-Timestamp` header, a dot and the body; and refuse old timestamps.
+
+#### Undo
+
+`Undo` puts a button next to "Product “Fern” was deleted.", and adds the screen "History": who added,
+changed or deleted what, with the same button, for 30 days or as long as people choose.
+
+- It never throws later work away. If someone changed the same field since then, it says so and does nothing.
+- What your own store does after a delete depends on the store. Normally the item is added again, so
+  it can get a new number. Write `comes_back` and `put_back` in your `AdminStore` to give it the old one, or
+  answer `ComesBack::Never` if more is lost than the item itself. To undo adding something, write
+  `add`, which gives the id of the new item. `MemoryTable` and Hexashop do all of this.
+- Forms are not brought back, as their answers are deleted with them. Changes to the design of a form,
+  and what the site itself changes, are not in the history.
+- The copies are in `data/admin-history.json` (or `Undo::at("…")`), which only the app can read; in
+  Docker put it on a volume. They hold hidden fields too. "Find a person" finds and erases them. Several
+  servers each keep their own.
+
+#### Logging in with Google or Microsoft
+
+`SignIn` adds those buttons to the login page, next to the name and password. In the panel you fill in the
+address of the site, a client ID and secret of Google, Microsoft or both, and who may come in: a line for
+each address, or `@example.com` for everyone of that company. The settings show which redirect address
+to give Google and Microsoft.
+
+- Whoever is taken off the list is out at once, also when logged in.
+- Only people on the second list can change plugins, and with that both lists. Your own `full_rights`
+  goes first, if you have it.
+- An address belongs to the first account that logs in with it. If a colleague gets the address of someone who
+  left, take it off the list, save, and add it again.
+- For Microsoft you fill in your own organization, so accounts of others never get in. For Google,
+  `@example.com` only counts for accounts that Google says belong to that company.
+- It does nothing together with `.guard(…)`, where the login page is yours.
 
 #### Plugins that people upload
 

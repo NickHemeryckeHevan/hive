@@ -17,7 +17,11 @@ webhook = ["outside"]
 # Plugins that people upload in the panel. They run in a sandbox (WebAssembly).
 uploads = ["outside", "dep:wasmi"]
 
+# The plugin to log in with Google or Microsoft.
+sign-in = ["outside", "dep:base64"]
+
 [dependencies]
+base64 = { workspace = true, optional = true }
 bytes = { workspace = true, optional = true }
 hive-core.workspace = true
 hive-session.workspace = true
@@ -43,6 +47,6 @@ uuid.workspace = true
 wasmi = { version = "2", default-features = false, features = ["portable-dispatch", "std", "validate"], optional = true }
 
 [dev-dependencies]
-hive = { workspace = true, features = ["admin", "admin-uploads", "admin-webhook"] }
+hive = { workspace = true, features = ["admin", "admin-sign-in", "admin-uploads", "admin-webhook"] }
 rcgen = { version = "0.14", default-features = false, features = ["ring", "crypto"] }
 wat = "1"

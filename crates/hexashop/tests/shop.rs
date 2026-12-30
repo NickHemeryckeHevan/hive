@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex};
 
 use hive::hexashop::pay::{Call, Web};
 use hive::hexashop::{NewOrder, Product};
+use hive::hive_admin::plugins::Undo;
 use hive::hive_admin::{Ctx, Front, JsonFile, Plugin, PluginInfo};
 use hive::prelude::*;
 use serde_json::Value;
@@ -151,7 +152,8 @@ async fn shop(db: Db, settings: &Value) -> Place {
         })
         .panel(admin);
     let heard = Listener::default();
-    let admin = admin.plugin(heard.clone());
+    let undo = Undo::at(folder.join("history.json"));
+    let admin = admin.plugin(heard.clone()).plugin(undo);
     let config = Config::new().set("DEBUG", false).set("SECRET_KEY", "k");
     let app = App::new()
         .config(config)
@@ -759,5 +761,63 @@ async fn in_the_panel() {
         let off = p.plugin(json!({ "on": false })).await;
         assert_eq!(off.0, 200);
         p.c.get("/_p/shop/catalog").send().await.assert_status(404);
+    }
+}
+
+#[tokio::test]
+async fn what_was_deleted_comes_back() {
+    for p in shops(json!({})).await {
+        let on = json!({ "on": true, "settings": { "days": "30" } });
+        let r = p.c.put("/admin/api/plugins/undo").json(&on).send().await;
+        r.assert_status(200);
+        let send = async |path: String, body: Value| -> Value {
+            let r =
+                p.c.post(format!("/admin/api/{path}"))
+                    .json(&body)
+                    .send()
+                    .await;
+            r.assert_status(200);
+            r.json()
+        };
+        let undo = async |said: &Value| {
+            send(
+                format!("undo/{}", said["undo"].as_str().unwrap()),
+                json!({}),
+            )
+            .await
+        };
+
+        // A product keeps its number, so carts and links find it again.
+        let before = p.catalog().await;
+        let old = p.item("products", "1").await;
+        let gone = send("models/products/delete".into(), json!({ "ids": ["1"] })).await;
+        assert_ne!(p.catalog().await, before);
+        undo(&gone).await;
+        assert_eq!(p.catalog().await, before);
+        assert_eq!(p.item("products", "1").await, old);
+        // The next one gets a number of its own.
+        let rose =
+            json!({ "name": "Rose", "price": "4,50", "vat": "6", "place": "1", "for_sale": true });
+        let (status, added) = p.add("products", rose).await;
+        assert_eq!(status, 200, "{added}");
+        undo(&added).await;
+        assert_eq!(p.catalog().await, before);
+
+        // A code was used as often as before.
+        let code = json!({ "code": "SPRING", "percent": "10", "active": true });
+        assert_eq!(p.add("discount-codes", code).await.0, 200);
+        let sql = "UPDATE shop_codes SET used = 3";
+        p.db.run(sql, params![]).await.unwrap();
+        let gone = send(
+            "models/discount-codes/delete".into(),
+            json!({ "ids": ["SPRING"] }),
+        )
+        .await;
+        undo(&gone).await;
+        let used: i64 =
+            p.db.value("SELECT used FROM shop_codes", params![])
+                .await
+                .unwrap();
+        assert_eq!(used, 3);
     }
 }

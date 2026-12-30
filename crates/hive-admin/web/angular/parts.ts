@@ -16,7 +16,12 @@ export class Icon {
 @Component({
   selector: 'hive-messages',
   template: `
-    @if (now().notice; as notice) { <p class="notice" role="status">{{ notice }}</p> }
+    @if (now().notice; as notice) {
+      <div class="notice" role="status">
+        <span>{{ notice }}</span>
+        @if (now().undo; as undo) { <form method="post" data-do="undo" [attr.data-key]="undo"><button>Undo</button></form> }
+      </div>
+    }
     @if (now().problem; as problem) { <p class="problem" role="alert">{{ problem }}</p> }
   `,
 })

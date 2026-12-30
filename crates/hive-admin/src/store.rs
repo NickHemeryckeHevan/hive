@@ -72,12 +72,40 @@ pub trait AdminStore<T: AdminModel>: Send + Sync + 'static {
 
     fn delete(&self, id: &str) -> impl Future<Output = Result<(), HttpError>> + Send;
 
+    /// The same as [`create`](Self::create), and says which id the item got. Only used to undo
+    /// adding it; without this, people delete it themselves.
+    fn add(&self, item: T) -> impl Future<Output = Result<Option<String>, HttpError>> + Send {
+        async move { self.create(item).await.map(|()| None) }
+    }
+
+    /// Whether a deleted item can come back, for [`Undo`](crate::plugins::Undo).
+    fn comes_back(&self) -> ComesBack {
+        ComesBack::AsNew
+    }
+
+    /// Put back a deleted item, with the id it had. Only used with [`ComesBack::Same`].
+    fn put_back(&self, item: T) -> impl Future<Output = Result<(), HttpError>> + Send {
+        self.create(item)
+    }
+
     /// How many items wait for someone, for the number on the cell. `None`: count what
     /// `#[admin(waiting("status", "new"))]` on the model says, if anything. Asked for on every
     /// page of the panel, so keep it quick.
     fn waiting(&self) -> impl Future<Output = Result<Option<usize>, HttpError>> + Send {
         async { Ok(None) }
     }
+}
+
+/// What happens when someone undoes deleting an item.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum ComesBack {
+    /// [`AdminStore::create`] makes it again, with a new id if the store chooses those. Not for a
+    /// model where people can't add items: there it never comes back.
+    AsNew,
+    /// [`AdminStore::put_back`] puts it back with the id it had, so links to it work again.
+    Same,
+    /// It can't, for example because other things are deleted with it.
+    Never,
 }
 
 impl<T: AdminModel, S: AdminStore<T>> AdminStore<T> for Arc<S> {
@@ -98,6 +126,15 @@ impl<T: AdminModel, S: AdminStore<T>> AdminStore<T> for Arc<S> {
     }
     async fn delete(&self, id: &str) -> Result<(), HttpError> {
         (**self).delete(id).await
+    }
+    async fn add(&self, item: T) -> Result<Option<String>, HttpError> {
+        (**self).add(item).await
+    }
+    fn comes_back(&self) -> ComesBack {
+        (**self).comes_back()
+    }
+    async fn put_back(&self, item: T) -> Result<(), HttpError> {
+        (**self).put_back(item).await
     }
     async fn waiting(&self) -> Result<Option<usize>, HttpError> {
         (**self).waiting().await
@@ -190,7 +227,10 @@ pub(crate) fn empty_id(meta: &ModelMeta) -> Value {
 pub(crate) trait Resource: Send + Sync {
     fn list<'a>(&'a self, query: &'a ListQuery) -> BoxFuture<'a, Result<Page<Item>, HttpError>>;
     fn get<'a>(&'a self, id: &'a str) -> BoxFuture<'a, Result<Option<Item>, HttpError>>;
-    fn create(&self, item: Item) -> BoxFuture<'_, Result<(), HttpError>>;
+    /// The id it got, if the store says so.
+    fn add(&self, item: Item) -> BoxFuture<'_, Result<Option<String>, HttpError>>;
+    fn comes_back(&self) -> ComesBack;
+    fn put_back(&self, item: Item) -> BoxFuture<'_, Result<(), HttpError>>;
     fn update<'a>(&'a self, id: &'a str, item: Item) -> BoxFuture<'a, Result<(), HttpError>>;
     fn delete<'a>(&'a self, id: &'a str) -> BoxFuture<'a, Result<(), HttpError>>;
     fn waiting(&self) -> BoxFuture<'_, Result<Option<usize>, HttpError>>;
@@ -225,7 +265,7 @@ impl<T: AdminModel, S: AdminStore<T>> Resource for Typed<T, S> {
         Box::pin(async move { self.store.get(id).await?.as_ref().map(to_item).transpose() })
     }
 
-    fn create(&self, mut item: Item) -> BoxFuture<'_, Result<(), HttpError>> {
+    fn add(&self, mut item: Item) -> BoxFuture<'_, Result<Option<String>, HttpError>> {
         Box::pin(async move {
             let meta = T::meta();
             let item = match from_item::<T>(item.clone()) {
@@ -236,8 +276,16 @@ impl<T: AdminModel, S: AdminStore<T>> Resource for Typed<T, S> {
                 }
                 other => other?,
             };
-            self.store.create(item).await
+            self.store.add(item).await
         })
+    }
+
+    fn comes_back(&self) -> ComesBack {
+        self.store.comes_back()
+    }
+
+    fn put_back(&self, item: Item) -> BoxFuture<'_, Result<(), HttpError>> {
+        Box::pin(async move { self.store.put_back(from_item(item)?).await })
     }
 
     fn update<'a>(&'a self, id: &'a str, item: Item) -> BoxFuture<'a, Result<(), HttpError>> {
@@ -303,18 +351,17 @@ impl<T: AdminModel + Clone> AdminStore<T> for MemoryTable<T> {
     }
 
     async fn create(&self, item: T) -> Result<(), HttpError> {
+        self.add(item).await.map(drop)
+    }
+
+    async fn add(&self, item: T) -> Result<Option<String>, HttpError> {
         let meta = T::meta();
         let id = meta.id();
         let mut items = self.items();
         if id.manual {
-            if Self::find(&items, &meta.id_of(&to_item(&item)?))?.is_some() {
-                return Err(abort(
-                    400,
-                    format!("That {} is taken.", id.label.to_lowercase()),
-                ));
-            }
-            items.push(item);
-            return Ok(());
+            drop(items);
+            let id = meta.id_of(&to_item(&item)?);
+            return self.put_back(item).await.map(|()| Some(id));
         }
         let new_id = match id.kind {
             Kind::Integer => {
@@ -328,7 +375,23 @@ impl<T: AdminModel + Clone> AdminStore<T> for MemoryTable<T> {
         };
         let mut json = to_item(&item)?;
         json.insert(id.key.clone(), new_id);
+        let given = meta.id_of(&json);
         items.push(from_item(json)?);
+        Ok(Some(given))
+    }
+
+    fn comes_back(&self) -> ComesBack {
+        ComesBack::Same
+    }
+
+    async fn put_back(&self, item: T) -> Result<(), HttpError> {
+        let meta = T::meta();
+        let mut items = self.items();
+        if Self::find(&items, &meta.id_of(&to_item(&item)?))?.is_some() {
+            let label = meta.id().label.to_lowercase();
+            return Err(abort(400, format!("That {label} is taken.")));
+        }
+        items.push(item);
         Ok(())
     }
 

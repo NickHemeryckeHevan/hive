@@ -19,7 +19,8 @@ async function start(file) {
   const server = spawn(process.env.PANEL, [front], {
     env: {
       PATH: process.env.PATH, HIVE_PORT: port, HIVE_SECRET_KEY: 'browser-test', HIVE_ADMIN_PASSWORD: 'leaf',
-      HIVE_ADMIN_PLUGINS_FILE: file, HIVE_ADMIN_UPLOADS: `${file}.uploads`, RUST_LOG: 'warn',
+      HIVE_ADMIN_PLUGINS_FILE: file, HIVE_ADMIN_UPLOADS: `${file}.uploads`,
+      HIVE_ADMIN_HISTORY: `${file}.history`, RUST_LOG: 'warn',
     },
     stdio: ['ignore', 'inherit', 'inherit'],
   })
@@ -183,15 +184,59 @@ async function use(browser, name, viewport, file) {
   await notice('Nothing to send again.')
   await shot('jobs')
 
+  // Undo: right after it, and later in the history.
+  await page.locator('.crumb a').click()
+  await page.getByRole('switch', { name: 'Undo', exact: true }).click()
+  await notice('Undo is on.')
+  await menu('Products')
+  await page.getByRole('link', { name: 'Ivy', exact: true }).click()
+  await page.getByRole('link', { name: 'Delete' }).click()
+  await page.getByText('You can undo this for 30 days.').waitFor()
+  await button('Delete').click()
+  await notice('Product “Ivy” was deleted.')
+  assert.equal(await page.getByRole('link', { name: 'Ivy', exact: true }).count(), 0)
+  await shot('undo')
+  await page.locator('.notice').getByRole('button', { name: 'Undo' }).click()
+  await notice('Product “Ivy” is back.')
+  await page.getByRole('link', { name: 'Ivy', exact: true }).click()
+  await field('Price').fill('9')
+  await button('Save').click()
+  await notice('Product “Ivy” was changed.')
+  await menu('History')
+  const history = page.frameLocator('iframe.tool')
+  await history.getByText('Price: 8.0 → 9').waitFor()
+  await shot('history')
+  await history.getByRole('button', { name: 'Undo: Product changed, Ivy' }).click()
+  await history.getByText('Product “Ivy” is as before.').waitFor()
+  await history.getByText('Undone by admin').first().waitFor()
+  await menu('Products')
+  await page.locator('tbody tr', { hasText: 'Ivy' }).getByText('9', { exact: true }).waitFor({ state: 'detached' })
+
+  // Logging in with an account people have already. Google itself is not asked anything.
+  await menu('Plugins')
+  await page.locator('.plugin', { hasText: 'Login with Google' }).getByRole('link', { name: 'Settings' }).click()
+  await page.getByText('/admin/login/google/back').waitFor()
+  await field('Address of this site').fill(site)
+  await field('Who may log in').fill('ada@example.com')
+  await field('Google: client ID').fill('test-id')
+  await button('Save').click()
+  await page.getByText('Fill this in too.').waitFor()
+  await field('Google: client secret').fill('test-secret')
+  await button('Save').click()
+  await notice('were saved.')
+  await page.getByRole('switch').first().click()
+  await notice('is on.')
+  await shot('sign-in')
+
   // What plugins keep about someone.
   await page.locator('.crumb a').click()
   await page.getByRole('link', { name: 'Find a person' }).click()
   await field('Email address').fill('ada@example.com')
   await button('Find').click()
-  await page.getByText('Nothing found. Asked: Webhook.').waitFor()
+  await page.getByText('Nothing found. Asked: Webhook, Undo.').waitFor()
   await shot('person')
   await menu('Plugins')
-  await page.locator('.plugin.is-on').nth(1).waitFor()
+  await page.locator('.plugin.is-on').nth(3).waitFor()
   await page.getByText('Webhook: switched on').waitFor()
   await shot('plugins')
   assert.equal(statSync(file).mode & 0o777, 0o600)
@@ -271,7 +316,7 @@ async function use(browser, name, viewport, file) {
   // The new cell, the account, and a cell of the app itself.
   await page.locator('.home-link').click()
   await page.locator('.cell a', { hasText: 'Deliveries' }).waitFor()
-  assert.equal(await page.locator('.cell').count(), 12)
+  assert.equal(await page.locator('.cell').count(), 13)
   await page.locator('.cell a', { hasText: 'Your account' }).click()
   await page.getByText('You are logged in as').waitFor()
   await page.locator('.home-link').click()
@@ -286,12 +331,33 @@ async function use(browser, name, viewport, file) {
   await field('Password').waitFor()
   await page.goto(`${site}/admin/orders/`)
   await field('Password').waitFor()
+  await shot('ways')
+  const way = page.getByRole('link', { name: 'Sign in with Google' })
+  assert.equal(await page.getByRole('link', { name: /Sign in with/ }).count(), 1)
+  let asked = ''
+  await page.route(/\/admin\/login\/google\?/, async (route) => {
+    const response = await route.fetch({ maxRedirects: 0 })
+    asked = response.headers().location
+    return route.fulfill({ response, status: 200, headers: {}, contentType: 'text/html', body: '<h1>Google</h1>' })
+  })
+  await way.click()
+  await page.getByRole('heading', { name: 'Google' }).waitFor()
+  assert(asked.startsWith('https://accounts.google.com/'), asked)
+  const state = new URL(asked).searchParams
+  assert.equal(state.get('redirect_uri'), `${site}/admin/login/google/back`)
+  await page.goto(`${site}/admin/login/google/back?error=access_denied&state=${state.get('state')}`)
+  await page.getByText('You stopped logging in with Google.').waitFor()
+  await shot('refused')
 
   assert.deepEqual(wrong, [], 'errors in the console')
   await context.close()
 }
 
-const browser = await chromium.launch({ executablePath: process.env.CHROMIUM })
+const browser = await chromium.launch({
+  executablePath: process.env.CHROMIUM,
+  // Nothing outside this computer, whatever a page asks for.
+  args: ['--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1'],
+})
 let failed = false
 try {
   for (const [name, viewport] of [['1440', { width: 1440, height: 900 }], ['390', { width: 390, height: 844 }], ['360', { width: 360, height: 640 }]]) {

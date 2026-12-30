@@ -11,6 +11,8 @@ use hmac::{Hmac, Mac};
 use serde::{Deserialize, Serialize};
 use sha2::Sha256;
 
+use crate::registry::Registry;
+
 const SESSION_KEY: &str = "_admin";
 const STAY_LOGGED_IN: u64 = 12 * 60 * 60;
 
@@ -39,6 +41,9 @@ pub(crate) struct Person {
     pub name: String,
     /// May also change plugins; see [`Admin::full_rights`](crate::Admin::full_rights).
     pub full: bool,
+    /// The key of the service they logged in with; empty for a name and password.
+    #[serde(skip)]
+    pub by: String,
 }
 
 pub(crate) struct Auth {
@@ -59,6 +64,9 @@ struct Login {
     at: u64,
     /// Proof of the password they used, so changing it logs everyone out.
     proof: Vec<u8>,
+    /// The same as [`Person::by`].
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    by: String,
 }
 
 impl Auth {
@@ -120,29 +128,34 @@ impl Auth {
         self.mac(name, password).finalize().into_bytes().to_vec()
     }
 
-    /// The name of whoever is logged in and may use the panel.
-    pub async fn who(&self) -> Option<String> {
-        if let Access::Guard { allow, .. } = &self.access {
-            return allow().await;
-        }
-        let login: Login = session().get(SESSION_KEY)?;
-        let age = now().checked_sub(login.at)?;
-        let still_valid = match &self.account {
-            Some((name, proof)) => *name == login.name && *proof == login.proof,
-            None => true,
+    /// The person who is logged in and may use the panel, with what they may do.
+    pub async fn person(&self, plugins: &Registry) -> Option<Person> {
+        let (name, by) = match &self.access {
+            Access::Guard { allow, .. } => (allow().await?, String::new()),
+            _ => {
+                let login: Login = session().get(SESSION_KEY)?;
+                let age = now().checked_sub(login.at)?;
+                let still_valid = match &self.account {
+                    _ if !login.by.is_empty() => true, // see below
+                    Some((name, proof)) => *name == login.name && *proof == login.proof,
+                    None => true,
+                };
+                if !still_valid || age >= STAY_LOGGED_IN {
+                    return None;
+                }
+                (login.name, login.by)
+            }
         };
-        (still_valid && age < STAY_LOGGED_IN).then_some(login.name)
-    }
-
-    /// The person who is logged in, with what they may do.
-    pub async fn person(&self) -> Option<Person> {
-        let name = self.who().await?;
-        // Asked every time, so taking rights away works at once.
+        // Both are asked every time, so taking rights away works at once.
+        let full = match by.is_empty() {
+            true => true,
+            false => may_stay(plugins, &by, &name)?,
+        };
         let full = match &self.full_rights {
             Some(has) => has(name.clone()).await,
-            None => true,
+            None => full,
         };
-        Some(Person { name, full })
+        Some(Person { name, full, by })
     }
 
     /// Whether the one account is in the configuration of the server.
@@ -160,8 +173,7 @@ impl Auth {
 
     /// Check a name and password and log in. Guessing is stopped after some tries.
     pub async fn log_in(&self, name: &str, password: &str) -> Result<bool, HttpError> {
-        let from = request().remote_addr.map(network);
-        self.count_try(from)?;
+        let from = self.count_try()?;
         let proof = match (&self.access, &self.account) {
             (Access::Login(check), _) => {
                 let ok = check(name.to_string(), password.to_string()).await?;
@@ -179,18 +191,34 @@ impl Auth {
             tracing::warn!("failed admin login as {name:?} from {from:?}");
             return Ok(false);
         };
+        self.start(name, proof, "", from)?;
+        Ok(true)
+    }
+
+    /// Log in someone that Google or Microsoft vouches for.
+    #[cfg(feature = "sign-in")]
+    pub fn let_in(&self, name: &str, by: &str, from: Option<IpAddr>) -> Result<(), HttpError> {
+        self.start(name, Vec::new(), by, from)
+    }
+
+    fn start(
+        &self,
+        name: &str,
+        proof: Vec<u8>,
+        by: &str,
+        from: Option<IpAddr>,
+    ) -> Result<(), HttpError> {
         self.failures().remove(&from);
         session().regenerate();
-        session().set(
-            SESSION_KEY,
-            Login {
-                name: name.to_string(),
-                at: now(),
-                proof,
-            },
-        )?;
-        tracing::info!("admin login: {name}");
-        Ok(true)
+        let login = Login {
+            name: name.to_string(),
+            at: now(),
+            proof,
+            by: by.to_string(),
+        };
+        session().set(SESSION_KEY, login)?;
+        tracing::info!("admin login: {name} {by}");
+        Ok(())
     }
 
     pub fn log_out(&self) {
@@ -203,19 +231,27 @@ impl Auth {
     }
 
     /// Counted before the password is checked, so many tries at once don't slip through.
-    fn count_try(&self, from: Option<IpAddr>) -> Result<(), HttpError> {
+    /// Gives who it is counted for.
+    pub fn count_try(&self) -> Result<Option<IpAddr>, HttpError> {
+        let from = request().remote_addr.map(network);
         let mut failures = self.failures();
         failures.retain(|_, (_, since)| since.elapsed() < FAILURE_WINDOW);
         let (count, _) = failures.entry(from).or_insert((0, Instant::now()));
         if *count >= MAX_FAILURES {
-            return Err(abort(
-                429,
-                "Too many wrong passwords. Try again in 15 minutes.",
-            ));
+            return Err(abort(429, "Too many tries. Try again in 15 minutes."));
         }
         *count += 1;
-        Ok(())
+        Ok(from)
     }
+}
+
+#[cfg(feature = "sign-in")]
+use crate::plugins::sign_in::may_stay;
+
+/// Nobody can have logged in this way.
+#[cfg(not(feature = "sign-in"))]
+fn may_stay(_: &Registry, _: &str, _: &str) -> Option<bool> {
+    None
 }
 
 /// A setting as text. The configuration reads `12345` from the environment as a number.

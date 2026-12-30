@@ -1,5 +1,6 @@
 //! All plugins of the app: which ones are on, what they do, and when.
 
+use std::any::Any;
 use std::collections::{BTreeMap, HashSet};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -9,11 +10,17 @@ use std::time::{Duration, Instant};
 use hive_core::{BoxFuture, HttpError, Reply, Request, Response, abort};
 use serde_json::Value;
 
+use crate::journal::Journal;
 use crate::plugin::{
     Ctx, Event, Found, Head, Health, Job, Need, Plugin, PluginInfo, Route, Screen, Setting,
     SettingKind, Settings, Tag, Widget, Wrong, may_load,
 };
+#[cfg(feature = "sign-in")]
+use crate::plugin_store::SignedIn;
 use crate::plugin_store::{AnyStore, PluginChange, PluginData, PluginState, PluginVersion};
+use crate::plugins::Undo;
+#[cfg(feature = "sign-in")]
+use crate::plugins::sign_in::{self, Door, SignIn};
 use crate::time;
 
 /// How many earlier settings of a plugin are kept, and how many lines of the list of changes.
@@ -100,6 +107,29 @@ pub(crate) struct Entry {
     pub jobs: Vec<Task>,
     /// It is not part of the app.
     pub uploaded: bool,
+    pub built_in: BuiltIn,
+}
+
+/// Plugins of Hive that the panel itself works with.
+pub(crate) enum BuiltIn {
+    No,
+    Undo(Arc<Journal>),
+    #[cfg(feature = "sign-in")]
+    SignIn(Arc<Door>),
+}
+
+impl BuiltIn {
+    /// By its type and not by its key, which any plugin can choose.
+    fn of(plugin: &dyn Any) -> Self {
+        if let Some(undo) = plugin.downcast_ref::<Undo>() {
+            return Self::Undo(Arc::clone(&undo.journal));
+        }
+        #[cfg(feature = "sign-in")]
+        if let Some(sign_in) = plugin.downcast_ref::<SignIn>() {
+            return Self::SignIn(Arc::clone(&sign_in.door));
+        }
+        Self::No
+    }
 }
 
 /// A job, and how it is doing.
@@ -456,6 +486,11 @@ impl Registry {
         if done.is_empty() {
             return Ok(());
         }
+        #[cfg(feature = "sign-in")]
+        if let BuiltIn::SignIn(_) = entry.built_in {
+            let settings = entry.settings(&data.plugins[key]);
+            sign_in::tidy(&mut data, &settings);
+        }
         data.note(who, &entry.info.name, &done.join(", "));
         tracing::info!("admin {who}, plugin {key}: {}", done.join(", "));
         self.store.save(&data).await.map_err(Refused::Failed)?;
@@ -469,6 +504,23 @@ impl Registry {
         let mut data = PluginData::clone(&self.data());
         data.note(who, "", what);
         self.keep_saved(data).await
+    }
+
+    /// Tie an address to the account that logs in with it for the first time. `false`: another
+    /// account has it.
+    #[cfg(feature = "sign-in")]
+    pub async fn remember(&self, key: &str, account: &SignedIn) -> Result<bool, HttpError> {
+        let _one_at_a_time = self.saving.lock().await;
+        let mut data = PluginData::clone(&self.data());
+        match data.signed_in.get(key) {
+            Some(known) if known == account => return Ok(true),
+            Some(known) if known.id != account.id => return Ok(false),
+            // It went to another organization, or left one.
+            Some(_) => {}
+            None => data.note(key, "", "logged in for the first time"),
+        }
+        data.signed_in.insert(key.to_string(), account.clone());
+        self.keep_saved(data).await.map(|()| true)
     }
 
     /// Save something that changes nothing about which plugins work.
@@ -519,6 +571,7 @@ impl Entry {
             routes,
             events: plugin.events(),
             jobs: plugin.jobs().into_iter().map(Task::new).collect(),
+            built_in: BuiltIn::of(&plugin),
             plugin: Arc::new(plugin),
             uploaded: false,
         }

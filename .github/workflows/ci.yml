@@ -45,6 +45,7 @@ jobs:
       - run: cargo check -p hive --no-default-features --features sqlite --locked
       - run: cargo check -p hive --no-default-features --features postgres,jobs --locked
       - run: cargo check -p hive --no-default-features --features admin --locked
+      - run: cargo check -p hive --no-default-features --features admin-sign-in --locked
       - run: cargo check -p hive --no-default-features --features admin-uploads --locked
       - run: cargo check -p hive --no-default-features --features admin-webhook --locked
       - run: cargo check -p hive --no-default-features --features shop,sqlite --locked

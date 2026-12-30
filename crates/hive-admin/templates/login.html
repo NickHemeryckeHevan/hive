@@ -10,4 +10,5 @@
     <input id="password" name="password" type="password" autocomplete="current-password" required{% if name %} autofocus{% endif %}></div>
   <button class="main">Log in</button>
 </form>
+{% if ways %}<div class="ways">{% for way in ways %}<a class="button way {{ way.key }}" href="{{ way.url }}?{{ next }}">{{ way.label }}</a>{% endfor %}</div>{% endif %}
 {% endblock %}

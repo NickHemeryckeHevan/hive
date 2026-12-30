@@ -432,3 +432,36 @@ fn mistakes_in_the_setup_are_explained() {
     let clash = app(config(), Admin::new()).register_blueprint(Blueprint::new("hive_admin"));
     assert!(error(clash).contains("both named `hive_admin`"));
 }
+
+#[tokio::test]
+async fn undo_on_the_static_pages() {
+    use hive::hive_admin::plugins::Undo;
+    let folder = std::env::temp_dir().join(format!("hive-undo-{}", std::process::id()));
+    let tasks: Tasks = Arc::new(MemoryTable::new([task(1, "Buy milk")]));
+    let plugins = folder.join("plugins.json").display().to_string();
+    let undo = Undo::at(folder.join("history.json"));
+    let config = config().set("ADMIN_PLUGINS_FILE", plugins);
+    let c = TestClient::from_app(app(config, panel(&tasks).plugin(undo)));
+    log_in(&c, "admin", "hunter2").await.assert_status(303);
+    let page = c.get("/admin/tasks/delete?id=1").send().await.text();
+    assert!(page.contains("t be undone."));
+    let on = c.post("/admin/_plugins/undo").form(&[("days", "7")]);
+    on.send().await.assert_status(303);
+    let on = c.post("/admin/_plugins/undo").form(&[("_on", "true")]);
+    on.send().await.assert_status(303);
+
+    let page = c.get("/admin/tasks/delete?id=1").send().await.text();
+    assert!(page.contains("You can undo this for 7 days."), "{page}");
+    let r = c.post("/admin/tasks/delete").form(&[("id", "1")]);
+    r.send().await.assert_status(303);
+    let list = c.get("/admin/tasks/").send().await.text();
+    let list = list.replace("&#x2f;", "/");
+    let (_, action) = list.split_once("action=\"/admin/_undo/").expect("a button");
+    let id = action.split_once('"').unwrap().0;
+    let r = c.post(format!("/admin/_undo/{id}")).send().await;
+    assert_eq!(r.header("location"), Some("/admin/tasks/"));
+    let list = c.get("/admin/tasks/").send().await.text();
+    assert!(list.contains("Task “Buy milk” is back."), "{list}");
+    assert_eq!(*tasks.items(), [task(1, "Buy milk")]);
+    let _ = std::fs::remove_dir_all(&folder);
+}

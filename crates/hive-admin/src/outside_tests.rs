@@ -46,6 +46,14 @@ fn addresses() {
 pub(crate) async fn server(
     answers: Vec<&'static str>,
 ) -> (String, Outside, Arc<Mutex<Vec<String>>>) {
+    let answers = answers.into_iter().map(|answer| move || answer.to_string());
+    server_with(answers.collect()).await
+}
+
+/// The same, for answers that are only known when it is their turn.
+pub(crate) async fn server_with<F: Fn() -> String + Send + 'static>(
+    answers: Vec<F>,
+) -> (String, Outside, Arc<Mutex<Vec<String>>>) {
     let made = rcgen::generate_simple_self_signed(["localhost".to_string()]).unwrap();
     let key = PrivateKeyDer::Pkcs8(made.signing_key.serialize_der().into());
     let config = rustls::ServerConfig::builder_with_provider(provider())
@@ -70,7 +78,7 @@ pub(crate) async fn server(
                 raw.push_str(std::str::from_utf8(&part[..n]).unwrap());
             }
             log.lock().unwrap().push(raw);
-            stream.write_all(answer.as_bytes()).await.unwrap();
+            stream.write_all(answer().as_bytes()).await.unwrap();
             let _ = stream.shutdown().await;
         }
     });

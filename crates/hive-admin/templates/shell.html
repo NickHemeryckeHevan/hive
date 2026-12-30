@@ -17,7 +17,7 @@
 </nav>
 {% endif %}
 <main class="{{ 'page' if who else 'login' }}">
-{% if notice %}<p class="notice" role="status">{{ notice }}</p>{% endif %}
+{% if notice %}<div class="notice" role="status"><span>{{ notice.notice }}</span>{% if notice.undo %}<form method="post" action="{{ base }}/_undo/{{ notice.undo }}"><button>Undo</button></form>{% endif %}</div>{% endif %}
 {% block main %}{% endblock %}
 </main>
 {% if who %}</div>{% endif %}

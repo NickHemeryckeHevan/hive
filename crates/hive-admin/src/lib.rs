@@ -27,6 +27,7 @@ mod auth;
 mod cells;
 mod front;
 mod hooks;
+mod journal;
 mod model;
 /// For plugins that send requests to other servers. This is not a stable part of Hive.
 #[cfg(feature = "outside")]
@@ -40,6 +41,7 @@ pub mod plugins;
 mod registry;
 mod store;
 mod time;
+mod undo;
 #[cfg(feature = "uploads")]
 mod uploads;
 
@@ -62,9 +64,9 @@ pub use plugin::{
 };
 pub use plugin_store::{
     Approval, JsonFile, PluginChange, PluginData, PluginState, PluginStore, PluginVersion,
-    UploadedPlugin,
+    SignedIn, UploadedPlugin,
 };
-pub use store::{AdminStore, ListQuery, MemoryTable, Page};
+pub use store::{AdminStore, ComesBack, ListQuery, MemoryTable, Page};
 #[cfg(feature = "uploads")]
 pub use uploads::Uploads;
 
@@ -363,6 +365,17 @@ impl Component for Admin {
             Ok(auth) => auth,
             Err(message) => return app.fail(message),
         };
+        #[cfg(feature = "sign-in")]
+        let app = match self
+            .plugins
+            .iter()
+            .any(|p| matches!(p.built_in, registry::BuiltIn::SignIn(_)))
+            && auth.login_url().is_some()
+        {
+            true => app.note("the plugin SignIn does nothing: this app has its own login page"),
+            false => app,
+        };
+        let config = app.config_ref();
         let store = self.plugin_store.unwrap_or_else(|| {
             let file = config.get("ADMIN_PLUGINS_FILE").and_then(|v| v.as_str());
             Box::new(JsonFile::new(file.unwrap_or("data/admin-plugins.json")))

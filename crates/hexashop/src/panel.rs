@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use hive_admin::{AdminStore, ListQuery, Page, admin};
+use hive_admin::{AdminStore, ComesBack, ListQuery, Page, admin};
 use hive_core::{HttpError, OrAbort, abort};
 use hive_db::{Param, params};
 use serde::{Deserialize, Serialize};
@@ -172,6 +172,14 @@ impl From<ProductRow> for Product {
     }
 }
 
+/// A row that keeps its number instead of getting a new one.
+#[derive(Serialize)]
+struct WithId {
+    id: i64,
+    #[serde(flatten)]
+    row: ProductRow,
+}
+
 impl AdminStore<Product> for Shelf {
     async fn all(&self) -> Result<Vec<Product>, HttpError> {
         let sql = "SELECT * FROM shop_products ORDER BY place, id";
@@ -187,10 +195,31 @@ impl AdminStore<Product> for Shelf {
     }
 
     async fn create(&self, item: Product) -> Result<(), HttpError> {
+        self.add(item).await.map(drop)
+    }
+
+    async fn add(&self, item: Product) -> Result<Option<String>, HttpError> {
         let row = ProductRow::try_from(item)?;
         let db = self.0.db().await?;
-        db.insert::<ProductRow>("shop_products", &row).await?;
-        Ok(())
+        let new: ProductRow = db.insert("shop_products", &row).await?;
+        Ok(Some(new.id.to_string()))
+    }
+
+    /// With the number it had, so carts and links find it again.
+    fn comes_back(&self) -> ComesBack {
+        ComesBack::Same
+    }
+
+    async fn put_back(&self, item: Product) -> Result<(), HttpError> {
+        let row = ProductRow::try_from(item)?;
+        let with_id = WithId { id: row.id, row };
+        let db = self.0.db().await?;
+        match db.insert::<ProductRow>("shop_products", &with_id).await {
+            Err(problem) if problem.is_duplicate() => {
+                Err(abort(400, "This product is here already."))
+            }
+            other => Ok(other.map(drop)?),
+        }
     }
 
     async fn update(&self, id: &str, item: Product) -> Result<(), HttpError> {
@@ -281,15 +310,18 @@ impl AdminStore<Code> for Shelf {
     }
 
     async fn create(&self, item: Code) -> Result<(), HttpError> {
-        let mut row = CodeRow::try_from(item)?;
-        row.used = 0;
-        match self
-            .0
-            .db()
-            .await?
-            .insert::<CodeRow>("shop_codes", &row)
-            .await
-        {
+        self.put_back(Code { used: 0, ..item }).await
+    }
+
+    fn comes_back(&self) -> ComesBack {
+        ComesBack::Same
+    }
+
+    /// It was used as often as before.
+    async fn put_back(&self, item: Code) -> Result<(), HttpError> {
+        let row = CodeRow::try_from(item)?;
+        let db = self.0.db().await?;
+        match db.insert::<CodeRow>("shop_codes", &row).await {
             Err(problem) if problem.is_duplicate() => Err(abort(400, "This code exists already.")),
             other => Ok(other.map(drop)?),
         }

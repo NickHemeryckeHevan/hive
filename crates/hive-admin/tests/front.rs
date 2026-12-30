@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-use hive::hive_admin::plugins::{Maintenance, Redirects};
+use hive::hive_admin::plugins::{Maintenance, Redirects, Undo};
 use hive::hive_admin::{
     Cell, Consent, Ctx, Event, Found, Head, Health as Doing, Job, JsonFile, Need, Plugin,
     PluginInfo, PluginState, PluginStore, Route, Screen, Setting, Settings, Widget, Wrong,
@@ -323,6 +323,7 @@ async fn every_address_of_the_api_needs_a_login() {
         (Method::DELETE, "models/tasks/item?id=1"),
         (Method::GET, "models/tasks/delete?id=1"),
         (Method::POST, "models/tasks/delete"),
+        (Method::POST, "undo/1"),
         (Method::GET, "plugins"),
         (Method::GET, "plugins/redirects"),
         (Method::PUT, "plugins/redirects"),
@@ -1117,4 +1118,206 @@ async fn the_static_pages_of_a_plugin() {
     );
     let erase = [("email", "a@b.example"), ("_erase", "true")];
     assert!(send("_person", &erase).await.contains("Erased 1 thing."));
+}
+
+/// With undo switched on, and someone logged in.
+async fn with_undo(folder: &Folder) -> (TestClient, Tasks) {
+    let undo = Undo::at(folder.file("history.json"));
+    let (app, tasks, _) = app(folder, |a| a.plugin(undo));
+    let c = client(app).await;
+    log_in(&c, "admin").await;
+    let on = json!({ "on": true, "settings": { "days": "30" } });
+    put(&c, "plugins/undo", on).await.assert_status(200);
+    (c, tasks)
+}
+
+/// The id to undo this with.
+fn undo_id(r: &TestResponse) -> String {
+    r.assert_status(200);
+    let said: Value = r.json();
+    said["undo"]
+        .as_str()
+        .expect("something to undo")
+        .to_string()
+}
+
+async fn undo(c: &TestClient, id: &str) -> TestResponse {
+    post(c, &format!("undo/{id}"), json!({})).await
+}
+
+const ONE: &str = "models/tasks/item?id=1";
+
+fn values(title: &str, status: &str) -> Value {
+    json!({ "values": { "title": title, "status": status, "urgent": true, "hours": "2" } })
+}
+
+#[tokio::test]
+async fn what_people_do_can_be_undone() {
+    let folder = Folder::new("undone");
+    let (c, tasks) = with_undo(&folder).await;
+    let start = tasks.items().clone();
+
+    // Changing, and undoing the undoing.
+    let r = put(&c, ONE, values("Water trees", "open")).await;
+    let changed = undo_id(&r);
+    let changed_items = tasks.items().clone();
+    let r = undo(&c, &changed).await;
+    assert_eq!(said(&r), "Task “Water trees” is as before.");
+    assert_eq!(*tasks.items(), start);
+    let again = undo_id(&r);
+    undo(&c, &changed).await.assert_status(409);
+    undo(&c, &again).await.assert_status(200);
+    assert_eq!(*tasks.items(), changed_items);
+    put(&c, ONE, values("Water plants", "open")).await;
+    assert_eq!(*tasks.items(), start);
+
+    // Saving without a change is nothing to undo.
+    let r = put(&c, ONE, values("Water plants", "open")).await;
+    assert_eq!(r.json::<Value>().get("undo"), None);
+
+    // Adding.
+    let r = post(&c, "models/tasks/items", values("Rake", "open")).await;
+    let added = undo_id(&r);
+    assert_eq!(tasks.items().len(), 3);
+    let r = undo(&c, &added).await;
+    assert_eq!(said(&r), "Task “Rake” is gone again.");
+    assert_eq!(*tasks.items(), start);
+
+    // Deleting more at once: everything is back, with the hidden field and the same numbers.
+    let warning = get(&c, "models/tasks/delete?id=1&id=2").await["warning"].clone();
+    assert_eq!(warning, "You can undo this for 30 days.");
+    let r = post(&c, "models/tasks/delete", json!({ "ids": ["1", "2"] })).await;
+    let deleted = undo_id(&r);
+    assert!(tasks.items().is_empty());
+    let r = undo(&c, &deleted).await;
+    assert_eq!(said(&r), "2 tasks are back.");
+    let mut back = tasks.items().clone();
+    back.sort_by_key(|task| task.id);
+    assert_eq!(back, start);
+
+    undo(&c, "nothing").await.assert_status(404);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let file = std::fs::metadata(folder.file("history.json")).unwrap();
+        assert_eq!(file.permissions().mode() & 0o077, 0, "only for the app");
+    }
+}
+
+#[tokio::test]
+async fn undo_never_throws_later_work_away() {
+    let folder = Folder::new("undo_later");
+    let (c, tasks) = with_undo(&folder).await;
+    let title = undo_id(&put(&c, ONE, values("Water trees", "open")).await);
+    let status = undo_id(&put(&c, ONE, values("Water trees", "done")).await);
+    // Another field changed since then: that stays.
+    undo(&c, &title).await.assert_status(200);
+    {
+        let task = tasks.items()[0].clone();
+        assert_eq!((&*task.title, &*task.status), ("Water plants", "done"));
+    }
+    // The same field changed since then.
+    put(&c, ONE, values("Water plants", "open"))
+        .await
+        .assert_status(200);
+    put(&c, ONE, values("Other", "open"))
+        .await
+        .assert_status(200);
+    let r = undo(&c, &status).await;
+    r.assert_status(409);
+    assert!(
+        r.text().contains("was changed again after that"),
+        "{}",
+        r.text()
+    );
+    assert_eq!(tasks.items()[0].title, "Other");
+
+    // Added and then changed: undoing would delete that change too.
+    let added = undo_id(&post(&c, "models/tasks/items", values("Rake", "open")).await);
+    let id = tasks.items().last().unwrap().id;
+    let path = format!("models/tasks/item?id={id}");
+    put(&c, &path, values("Rake leaves", "open"))
+        .await
+        .assert_status(200);
+    undo(&c, &added).await.assert_status(409);
+    assert_eq!(tasks.items().len(), 3);
+
+    // Changed and then deleted.
+    let gone = undo_id(&put(&c, &path, values("Rake", "open")).await);
+    let body = json!({ "ids": [id.to_string()] });
+    post(&c, "models/tasks/delete", body)
+        .await
+        .assert_status(200);
+    undo(&c, &gone).await.assert_status(409);
+
+    // Two people press the button at the same moment.
+    let id = undo_id(&put(&c, ONE, values("Twice", "open")).await);
+    let (a, b) = tokio::join!(undo(&c, &id), undo(&c, &id));
+    let mut both = [a.status().as_u16(), b.status().as_u16()];
+    both.sort_unstable();
+    assert_eq!(both, [200, 409]);
+}
+
+#[tokio::test]
+async fn the_history_shows_who_did_what() {
+    let folder = Folder::new("history");
+    let (c, tasks) = with_undo(&folder).await;
+    put(&c, ONE, values("<b>Bold</b>", "done"))
+        .await
+        .assert_status(200);
+    post(&c, "models/tasks/delete", json!({ "ids": ["2"] }))
+        .await
+        .assert_status(200);
+    let page = async |query: &str| -> String {
+        let r = c
+            .get(format!("/admin/_tool/undo/history{query}"))
+            .send()
+            .await;
+        r.assert_status(200);
+        r.text()
+    };
+    let all = page("").await;
+    assert!(all.contains("Task changed: <b>&lt;b&gt;Bold&lt;"), "{all}");
+    assert!(all.contains("Status: open → done") && all.contains("Task deleted: <b>Sweep</b>"));
+    assert!(all.contains("<td>admin</td>") && !all.contains("hush"));
+    let found = page("?q=sweep").await;
+    assert!(found.contains("Sweep") && !found.contains("Bold"));
+    assert!(page("?q=%3Cscript%3E").await.contains("Nothing found."));
+
+    // The button in the list, as a plain form.
+    let (_, id) = found.split_once("name=\"id\" value=\"").unwrap();
+    let id = id.split_once('"').unwrap().0;
+    let path = "/admin/_tool/undo/history?q=sweep";
+    let r = c.post(path).form(&[("id", id)]).send().await;
+    r.assert_status(200);
+    assert!(r.text().contains("Task “Sweep” is back.") && r.text().contains("Undone by admin"));
+    assert_eq!(tasks.items().len(), 2);
+    let r = c.post(path).form(&[("id", id)]).send().await;
+    r.assert_status(409);
+    let other = c.post(path).header("origin", "https://evil.example");
+    let r = other.form(&[("id", id)]).send().await;
+    assert!(r.status().is_client_error());
+
+    // Without a login there is nothing to read.
+    c.post("/admin/api/logout").json(&json!({})).send().await;
+    let r = c.get("/admin/_tool/undo/history").send().await;
+    assert!(!r.text().contains("Sweep"));
+}
+
+#[tokio::test]
+async fn nothing_is_kept_while_undo_is_off() {
+    let folder = Folder::new("undo_off");
+    let (c, _) = with_undo(&folder).await;
+    let id = undo_id(&put(&c, ONE, values("On", "open")).await);
+    let off = json!({ "on": false });
+    put(&c, "plugins/undo", off).await.assert_status(200);
+    let before = std::fs::read_to_string(folder.file("history.json")).unwrap();
+    let r = put(&c, ONE, values("Off", "open")).await;
+    r.assert_status(200);
+    assert_eq!(r.json::<Value>().get("undo"), None);
+    let warning = get(&c, "models/tasks/delete?id=1").await["warning"].clone();
+    assert_eq!(warning, "This can't be undone.");
+    undo(&c, &id).await.assert_status(404);
+    let after = std::fs::read_to_string(folder.file("history.json")).unwrap();
+    assert_eq!(before, after);
 }

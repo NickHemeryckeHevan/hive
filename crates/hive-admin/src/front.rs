@@ -70,8 +70,67 @@ impl Front {
 /// Below the address of the panel: the pages that plugins made themselves.
 pub(crate) const TOOL: &str = "/_tool/";
 
+/// In the session: why someone could not log in at Google or Microsoft.
+#[cfg(feature = "sign-in")]
+const PROBLEM: &str = "_admin_problem";
+
+/// What to say on the login page, once.
+pub(crate) fn take_problem() -> Option<String> {
+    #[cfg(feature = "sign-in")]
+    return hive_session::session()
+        .get(PROBLEM)
+        .inspect(|_: &String| drop(hive_session::session().remove(PROBLEM)));
+    #[cfg(not(feature = "sign-in"))]
+    None
+}
+
+/// To Google or Microsoft, and back.
+#[cfg(feature = "sign-in")]
+fn add_ways(blueprint: Blueprint, panel: &Arc<Panel>) -> Blueprint {
+    use crate::plugins::sign_in;
+    use hive_core::Redirect;
+
+    let (leave, back) = (Arc::clone(panel), Arc::clone(panel));
+    blueprint
+        .add_route(
+            "/login/<way>",
+            vec![Method::GET],
+            "sign_in",
+            move |params: PathParams| {
+                let panel = Arc::clone(&leave);
+                async move {
+                    let way: String = params.get("way")?;
+                    let to = sign_in::leave(&panel, &way)?;
+                    Reply::Ok(Redirect::see_other(to).into_response())
+                }
+            },
+        )
+        .add_route(
+            "/login/<way>/back",
+            vec![Method::GET],
+            "sign_in_back",
+            move |params: PathParams| {
+                let panel = Arc::clone(&back);
+                async move {
+                    let way: String = params.get("way")?;
+                    let to = match sign_in::come_back(&panel, &way).await {
+                        Ok(next) => next,
+                        Err(err) if [403, 429].contains(&err.status.as_u16()) => {
+                            hive_session::session().set(PROBLEM, err.message)?;
+                            format!("{}/login", panel.url)
+                        }
+                        Err(err) => return Err(err),
+                    };
+                    Reply::Ok(Redirect::see_other(to).into_response())
+                }
+            },
+        )
+}
+
 /// The same in every front.
 fn add_tools(blueprint: Blueprint, panel: &Arc<Panel>) -> Blueprint {
+    #[cfg(feature = "sign-in")]
+    let blueprint = add_ways(blueprint, panel);
     let panel = Arc::clone(panel);
     blueprint
         .add_route(

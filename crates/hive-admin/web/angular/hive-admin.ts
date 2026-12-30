@@ -5,7 +5,7 @@ import {
 import type { OnInit } from '@angular/core'
 import { DomSanitizer } from '@angular/platform-browser'
 import type { SafeResourceUrl } from '@angular/platform-browser'
-import { Admin, cellClass, menuOf, shortCount, titleOf } from '../core'
+import { Admin, cellClass, menuOf, shortCount, titleOf, wayUrl } from '../core'
 import type { State } from '../core'
 import { Field } from './field'
 import { Items } from './items'
@@ -41,6 +41,11 @@ import { FindPerson, PluginPage, Plugins } from './plugins'
               <input id="password" name="password" type="password" autocomplete="current-password" required></div>
             <button class="main">Log in</button>
           </form>
+          @if (me.ways.length) {
+            <div class="ways">
+              @for (way of me.ways; track way.key) { <a [class]="'button way ' + way.key" [href]="wayUrl(way)" data-leave>{{ way.label }}</a> }
+            </div>
+          }
         </main>
       } @else if (view.kind === 'home') {
         <div class="home">
@@ -122,7 +127,7 @@ import { FindPerson, PluginPage, Plugins } from './plugins'
                 <hive-messages [now]="s" />
                 <form method="post" data-do="delete" class="card">
                   <ul>@for (item of doomed.items; track item.id) { <li>{{ item.title }}</li> }</ul>
-                  <p>This can't be undone.</p>
+                  <p>{{ doomed.warning }}</p>
                   <div class="actions"><button class="danger" [disabled]="s.busy">Delete</button> <a [href]="doomed.list_url">Keep</a></div>
                 </form>
               }
@@ -186,6 +191,7 @@ export class HiveAdmin implements OnInit {
   readonly menu = computed(() => menuOf(this.now()))
   readonly cellClass = cellClass
   readonly shortCount = shortCount
+  readonly wayUrl = wayUrl
   private readonly root = viewChild.required<ElementRef<HTMLElement>>('root')
   private readonly destroyed = inject(DestroyRef)
   private readonly sanitizer = inject(DomSanitizer)

@@ -30,7 +30,7 @@ pub(crate) struct Shared(pub Arc<Panel>);
 #[derive(Clone)]
 pub struct AdminHandle {
     pub(crate) app: CompiledApp,
-    panel: Arc<Panel>,
+    pub(crate) panel: Arc<Panel>,
 }
 
 /// The admin panel of this app: `admin().event("order.created", &order)`.
@@ -98,7 +98,7 @@ impl AdminHandle {
 
     /// The name of the visitor, if they are logged in to the panel. Only in a request.
     pub async fn who(&self) -> Option<String> {
-        self.panel.auth.person().await.map(|person| person.name)
+        self.panel.person_here().await.map(|person| person.name)
     }
 
     /// The events that the app ([`Admin::event`](crate::Admin::event)) and its plugins can send.

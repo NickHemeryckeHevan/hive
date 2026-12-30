@@ -16,6 +16,9 @@
 - **Plugins that people upload** (feature `admin-uploads`, `Admin::uploads`): a `.wasm` file that runs in a
   sandbox, and only after someone with full rights saw what it asks for and said yes. The new crate
   `hive-plugin` is for making one; `examples/uploaded-plugin` is an example.
+- **Undo**, a plugin: a button after everything people add, change or delete in the panel, and a history of
+  who did what. Your own `AdminStore` can say how an item comes back (`add`, `comes_back`, `put_back`).
+- **Logging in with Google or Microsoft** (feature `admin-sign-in`), a plugin with a list of who may come in.
 - **Hexashop** (feature `shop`): a small shop as a plugin, with products, stock, orders, VAT, discount codes and
   payments by Mollie, Stripe, bank transfer or at the counter, on SQLite or Postgres. `web/hexashop.ts` is the
   cart for any frontend.

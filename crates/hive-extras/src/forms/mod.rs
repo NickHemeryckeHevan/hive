@@ -8,8 +8,8 @@ use std::time::Duration;
 
 use chrono::DateTime;
 use hive_admin::{
-    Admin, AdminStore, Ctx, Event, Found, Job, ListQuery, Need, Page, Plugin, PluginInfo, Route,
-    Screen,
+    Admin, AdminStore, ComesBack, Ctx, Event, Found, Job, ListQuery, Need, Page, Plugin,
+    PluginInfo, Route, Screen,
 };
 use hive_core::{
     HttpError, IntoResponse, Json, Method, OrAbort, Reply, Request, Response, abort, header,
@@ -417,6 +417,11 @@ impl AdminStore<Form> for Shelf {
             0 => None.or_404(),
             _ => Ok(()),
         }
+    }
+
+    /// Its answers and its design are gone too.
+    fn comes_back(&self) -> ComesBack {
+        ComesBack::Never
     }
 
     /// With everything people sent.

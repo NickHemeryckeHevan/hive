@@ -47,7 +47,7 @@
   <Messages {now} />
   <form method="post" data-do="delete" class="card">
     <ul>{#each doomed.items as item (item.id)}<li>{item.title}</li>{/each}</ul>
-    <p>This can't be undone.</p>
+    <p>{doomed.warning}</p>
     <div class="actions"><button class="danger" disabled={now.busy}>Delete</button> <a href={doomed.list_url}>Keep</a></div>
   </form>
 {:else if store}

@@ -15,11 +15,13 @@ use serde::Serialize;
 use crate::Model;
 use crate::auth::Person;
 use crate::cells::{CellView, icons};
+use crate::front::take_problem;
 use crate::model::Item;
 use crate::panel::{
     Form, Pairs, Panel, PersonView, PluginView, Saved, check_origin, first, ids_of, query, writable,
 };
 use crate::registry::Change;
+use crate::undo::Notice;
 
 const NOTICE: &str = "_admin_notice";
 const CSS: &str = concat!(
@@ -75,7 +77,7 @@ impl Pages {
     /// Draw a page. `view` is what it shows; the menu is added for someone who is logged in.
     async fn render(&self, name: &str, who: Option<&Person>, view: impl Serialize) -> Reply {
         let panel = &self.panel;
-        let notice: Option<String> = session().get(NOTICE);
+        let notice: Option<Notice> = session().get(NOTICE);
         if notice.is_some() {
             session().remove(NOTICE);
         }
@@ -137,8 +139,8 @@ impl Pages {
     }
 
     /// Go to a page that shows `notice` at the top.
-    fn done(&self, notice: impl Serialize, to: String) -> Reply {
-        session().set(NOTICE, notice)?;
+    fn done(&self, notice: impl Into<Notice>, to: String) -> Reply {
+        session().set(NOTICE, notice.into())?;
         Ok(Redirect::see_other(to).into_response())
     }
 
@@ -189,8 +191,9 @@ impl Pages {
         if !confirmed {
             return self.render("delete.html", Some(who), doomed).await;
         }
-        let notice = self.panel.delete(who, model, &doomed).await?;
-        self.done(notice, doomed.list_url)
+        let list_url = doomed.list_url.clone();
+        let notice = self.panel.delete(who, model, doomed).await?;
+        self.done(notice, list_url)
     }
 
     async fn login(&self, filled_in: Option<Pairs>) -> Reply {
@@ -203,10 +206,10 @@ impl Pages {
             .arg("next")
             .filter(|next| panel.is_inside(next))
             .unwrap_or_else(|| format!("{}/", panel.url));
-        let mut problem = None;
+        let mut problem = take_problem();
         let mut status = StatusCode::OK;
         match &filled_in {
-            None if panel.auth.who().await.is_some() => {
+            None if panel.person_here().await.is_some() => {
                 return Ok(Redirect::see_other(next).into_response());
             }
             None => {}
@@ -229,7 +232,11 @@ impl Pages {
         }
         let name = filled_in.as_ref().and_then(|f| first(f, "name"));
         let page = self
-            .render("login.html", None, context! { problem, name })
+            .render(
+                "login.html",
+                None,
+                context! { problem, name, ways => panel.ways(), next => query(&[("next", &next)]) },
+            )
             .await?;
         Ok(page.with_status(status))
     }
@@ -447,6 +454,11 @@ pub(crate) fn add_routes(blueprint: Blueprint, panel: &Arc<Panel>) -> Result<Blu
     let bp = page!(bp, "/_account", [GET], "account", |pages, who, _p, _r| {
         let view = context! { about => pages.panel.about_account(&who) };
         pages.render("account.html", Some(&who), view).await
+    });
+    let bp = page!(bp, "/_undo/<id>", [POST], "undo", |pages, who, p, _r| {
+        let id: String = p.get("id")?;
+        let (notice, list) = pages.panel.undo(&who.name, &id).await?;
+        pages.done(notice, list)
     });
     let bp = page!(bp, "/_plugins/", [GET], "plugins", |pages, who, _p, _r| {
         let store = pages.panel.store(&who)?;

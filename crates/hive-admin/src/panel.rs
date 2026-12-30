@@ -18,11 +18,13 @@ use crate::auth::{Auth, Person};
 use crate::cells::{Cell, CellKind, CellView, MOST_CELLS, in_groups, rings_for, rows_for};
 use crate::front::TOOL;
 use crate::hooks::admin;
+use crate::journal::{Copy, Did};
 use crate::model::{Field, Item, Kind, text_of};
 use crate::plugin::{Block, Event, Need, Screen, SettingKind};
 use crate::registry::{Active, Change, Entry, NOT_YET, Refused, Registry, Task, reason};
 use crate::store::{ListQuery, empty_id};
 use crate::time;
+use crate::undo::{self, Notice};
 
 /// How long to wait for a job that someone starts by hand, before it goes on without them.
 const PATIENCE: Duration = Duration::from_secs(10);
@@ -157,12 +159,16 @@ pub(crate) struct Doomed {
     pub model: ModelView,
     pub list_url: String,
     pub items: Vec<DoomedItem>,
+    /// Whether it can be undone, in a sentence.
+    pub warning: String,
 }
 
 #[derive(Serialize)]
 pub(crate) struct DoomedItem {
     pub id: String,
     pub title: String,
+    #[serde(skip)]
+    pub item: Item,
 }
 
 #[derive(Serialize)]
@@ -322,7 +328,7 @@ pub(crate) struct ScreenView {
 
 /// How saving ended: with a message, or with the form again.
 pub(crate) enum Saved<T> {
-    Done(String),
+    Done(Notice),
     Again(T),
 }
 
@@ -370,7 +376,19 @@ impl Panel {
     pub async fn enter(&self) -> Result<Option<Person>, HttpError> {
         // Also when the app switched off the protection that comes with sessions.
         check_origin()?;
-        Ok(self.auth.person().await)
+        Ok(self.person_here().await)
+    }
+
+    pub async fn person_here(&self) -> Option<Person> {
+        self.auth.person(&self.plugins).await
+    }
+
+    /// The buttons on the login page, next to the name and password.
+    pub fn ways(&self) -> Vec<impl Serialize + use<>> {
+        #[cfg(feature = "sign-in")]
+        return crate::plugins::sign_in::ways(self);
+        #[cfg(not(feature = "sign-in"))]
+        Vec::<()>::new()
     }
 
     /// Everyone may use models; only people with full rights may change plugins.
@@ -731,31 +749,68 @@ impl Panel {
 
         let title = model.meta.title_of(&changed);
         let saved = match id {
-            Some(id) => model.store.update(id, changed).await,
-            None => model.store.create(changed).await,
+            Some(id) => {
+                let saved = model.store.update(id, changed).await;
+                saved.map(|()| Some(id.to_string()))
+            }
+            None => undo::add(model, changed).await,
         };
-        if let Err(err) = saved {
-            if !err.status.is_client_error() {
-                return Err(err);
-            }
-            // `invalid("title", "is taken")` in a store belongs next to that field.
-            for (key, problem) in err.fields() {
-                if let Some(field) = model.meta.shown().find(|f| f.name == *key || f.key == *key) {
-                    filled.errors.insert(field.name.clone(), problem.clone());
+        let saved = match saved {
+            Ok(id) => id,
+            Err(err) if !err.status.is_client_error() => return Err(err),
+            Err(err) => {
+                // `invalid("title", "is taken")` in a store belongs next to that field.
+                for (key, problem) in err.fields() {
+                    let mut shown = model.meta.shown();
+                    if let Some(field) = shown.find(|f| f.name == *key || f.key == *key) {
+                        filled.errors.insert(field.name.clone(), problem.clone());
+                    }
                 }
+                filled.problem = Some(err.message);
+                return Ok(Saved::Again(self.form_with(model, item, new, filled)));
             }
-            filled.problem = Some(err.message);
-            return Ok(Saved::Again(self.form_with(model, item, new, filled)));
-        }
+        };
 
-        let what = if new { "added" } else { "changed" };
-        let (who, name) = (&who.name, &model.meta.name);
-        tracing::info!("admin {who} {what} {name} {title:?} {id:?}");
-        let has_title = |f: &Field| f.title || f.kind == Kind::Text;
-        Ok(Saved::Done(match model.meta.fields.iter().any(has_title) {
-            true => format!("{name} “{title}” was {what}."),
-            false => format!("{name} was {what}."),
+        let (what, did) = match new {
+            true => ("added", Did::Added),
+            false => ("changed", Did::Changed),
+        };
+        let name = &model.meta.name;
+        tracing::info!("admin {} {what} {name} {title:?} {saved:?}", who.name);
+        let undo = self.keep_saved(who, model, did, item, saved, &title).await;
+        Ok(Saved::Done(Notice {
+            notice: format!("{} was {what}.", model.called(&title)),
+            undo,
         }))
+    }
+
+    /// So it can be undone. `before` is the item as it was.
+    async fn keep_saved(
+        &self,
+        who: &Person,
+        model: &Model,
+        did: Did,
+        before: &Item,
+        id: Option<String>,
+        title: &str,
+    ) -> Option<String> {
+        self.journal()?;
+        // As it is now: a store can save something else than people typed.
+        let after = match &id {
+            Some(id) => model.store.get(id).await.unwrap_or_default(),
+            None => None,
+        };
+        let copy = Copy {
+            id: id.unwrap_or_default(),
+            title: title.to_string(),
+            before: (did == Did::Changed && after.is_some()).then(|| before.clone()),
+            after,
+            undone: false,
+        };
+        if did == Did::Changed && copy.changed(&model.meta).next().is_none() {
+            return None;
+        }
+        self.keep(&who.name, model, did, vec![copy]).await
     }
 
     /// The items someone wants to delete, as far as they still exist.
@@ -767,6 +822,7 @@ impl Panel {
                 items.push(DoomedItem {
                     id: id.to_string(),
                     title: model.meta.title_of(&item),
+                    item,
                 });
             }
         }
@@ -774,6 +830,7 @@ impl Panel {
             model: model.view(),
             list_url: self.list_url(model),
             items,
+            warning: self.before_deleting(model),
         })
     }
 
@@ -782,22 +839,40 @@ impl Panel {
         &self,
         who: &Person,
         model: &Model,
-        doomed: &Doomed,
-    ) -> Result<String, HttpError> {
+        doomed: Doomed,
+    ) -> Result<Notice, HttpError> {
         writable(model)?;
-        for DoomedItem { id, title } in &doomed.items {
-            model.store.delete(id).await?;
+        let (mut copies, mut problem) = (Vec::new(), None);
+        for DoomedItem { id, title, item } in doomed.items {
+            if let Err(err) = model.store.delete(&id).await {
+                problem = Some(err);
+                break;
+            }
             let (who, name) = (&who.name, &model.meta.name);
             tracing::info!("admin {who} deleted {name} {title:?} {id:?}");
+            copies.push(Copy {
+                id,
+                title,
+                before: Some(item),
+                after: None,
+                undone: false,
+            });
         }
-        Ok(match doomed.items.as_slice() {
-            [one] => format!("{} “{}” was deleted.", model.meta.name, one.title),
+        let titles: Vec<String> = copies.iter().map(|copy| copy.title.clone()).collect();
+        // Also when not all of them could be deleted.
+        let undo = self.keep(&who.name, model, Did::Deleted, copies).await;
+        if let Some(problem) = problem {
+            return Err(problem);
+        }
+        let notice = match titles.as_slice() {
+            [one] => format!("{} “{one}” was deleted.", model.meta.name),
             many => format!(
                 "{} {} were deleted.",
                 many.len(),
                 model.meta.plural.to_lowercase()
             ),
-        })
+        };
+        Ok(Notice { notice, undo })
     }
 
     // --- plugins ---
@@ -870,7 +945,8 @@ impl Panel {
                 Input {
                     name: s.key.clone(),
                     label: s.label.clone(),
-                    help: s.help.clone(),
+                    // Only the panel knows where it lives.
+                    help: s.help.replace("{panel}", &self.url),
                     kind: match &s.kind {
                         SettingKind::Text => "text",
                         SettingKind::Long => "long",
@@ -952,12 +1028,13 @@ impl Panel {
                 return Ok(Saved::Again(view));
             }
         }
-        Ok(Saved::Done(match on {
+        let notice = match on {
             Some(true) => format!("{name} is on."),
             Some(false) => format!("{name} is off."),
             None if put_back => format!("The earlier settings of {name} are back."),
             None => format!("The settings of {name} were saved."),
-        }))
+        };
+        Ok(Saved::Done(notice.into()))
     }
 
     fn running(&self, key: &str) -> Result<Active, HttpError> {
@@ -1136,7 +1213,9 @@ impl Panel {
             true => "You can change everything here, plugins too.",
             false => "You can change everything here, except plugins.",
         }];
-        if self.auth.uses_config() {
+        if !who.by.is_empty() {
+            lines.push("Someone put your address on the list of the plugin that lets you in.");
+        } else if self.auth.uses_config() {
             lines.push(
                 "The name and password are settings of the server: HIVE_ADMIN_USER and \
                  HIVE_ADMIN_PASSWORD. A new password logs everyone out.",
