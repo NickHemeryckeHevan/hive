@@ -25,6 +25,14 @@
 - **Forms, SEO and backups** (features `forms`, `seo` and `backup`, in the new crate `hive-extras`): forms that people make in
   the panel, design there, and put on a page of any frontend with one tag, also in a layout of their own; a sitemap, descriptions and a daily check of every page; and locked backups of SQLite and folders, also to S3.
   `hive backup open` opens one.
+- **Nine more plugins** in `hive-extras`, each a feature of its own: a cookie question (`cookies`), a privacy overview (`privacy`), smaller
+  pictures (`images`), translations (`languages`), a calendar (`calendar`), mail and a newsletter (`mail`, `newsletter`), a test copy
+  of the site (`test-copy`), and looking in the database (`tables`).
+- **Cache** (features `cache` and `redis`): `cache().get_or(…)`, in memory or in Redis, also for sessions.
+- **MongoDB** (feature `mongodb`), with the official driver, and `MongoTable` for the panel.
+- `hive new --postgres`: a project on Postgres, with a `compose.yaml` that starts it.
+- `Db::look`: answers a question in SQL that a person typed, and can't change anything.
+- `Head::script_with`: a script with data that it reads, such as `data-site`.
 - `Screen::page` and `Plugin::on_panel`: a plugin can show a page of its own in the panel, in every front.
 - `Plugin::page_head`: tags for the `<head>` of one page. `Head::property` is for `og:` tags.
 - `#[admin(no_add)]`: people can change and delete items in the panel, but not add one.

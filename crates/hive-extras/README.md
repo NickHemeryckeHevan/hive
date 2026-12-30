@@ -1,7 +1,22 @@
 # hive-extras
 
-Three plugins for the [admin panel of Hive](https://github.com/NickHemeryckeHevan/hive#admin-panel): **forms** that people make
-themselves, **SEO**, and **backups**. Each is a feature of `hive`, so what you don't choose isn't in your program:
+Plugins for the [admin panel of Hive](https://github.com/NickHemeryckeHevan/hive#admin-panel). Each is a feature of `hive`, so what
+you don't choose isn't in your program:
+
+| Plugin | Feature | What it does |
+| --- | --- | --- |
+| [`Forms`](#forms) | `forms` | Forms that people make and design in the panel, with the answers |
+| [`Seo`](#seo) | `seo` | A sitemap, descriptions, and a daily look for broken links and slow pages |
+| [`Backup`](#backups) | `backup` | Locked backups, here and at a storage service |
+| [`Cookies`](#cookies-and-privacy) | `cookies` | Asks before something is loaded that needs consent |
+| [`Privacy`](#cookies-and-privacy) | `privacy` | What the site does with data about people, and a page about it |
+| [`Images`](#pictures) | `images` | Sends pictures as smaller WebP copies |
+| [`Translations`](#translations) | `languages` | Change and translate the texts of the site |
+| [`Calendar`](#calendar) | `calendar` | What is planned, on a page and in people's own calendar |
+| [`Mail`](#mail-and-newsletter) | `mail` | Sends mail by your own mail server |
+| [`Newsletter`](#mail-and-newsletter) | `newsletter` | People sign up, and you write to them from the panel |
+| [`TestCopy`](#a-test-copy) | `test-copy` | A second copy of the site to try things in |
+| [`Tables`](#tables) | `tables` | Look in the database, and ask it questions in SQL |
 
 ```toml
 hive = { …, features = ["sqlite", "forms", "seo", "backup"] }
@@ -28,7 +43,7 @@ fn panel(db: Db) -> Admin {
 # panel(Db::memory());
 ```
 
-People switch them on in the panel, under Plugins. `cargo run -p hive-extras --example site` shows all three.
+People switch them on in the panel, under Plugins. `cargo run -p hive-extras --example site` shows them.
 
 ## Forms
 
@@ -139,3 +154,142 @@ files back in their place, and start it again.
 - What your app reads from the environment, such as `HIVE_SECRET_KEY`, is not in it.
 - A backup of more than 1 GB is not sent to the storage service, and sending one takes as much memory as the file is large.
 - Several servers each make their own.
+
+## Cookies and privacy
+
+`Admin::new().plugin(Cookies::new())` shows a small question on the site as soon as a plugin that is on loads something that needs
+consent, and not before. "No" is as easy as "Yes". For what your own pages load, write `data-src` in place of `src`:
+
+```html
+<script data-consent="statistics" data-src="https://stats.example/count.js"></script>
+<a href="#" data-cookies>Change my cookies</a>
+```
+
+`Privacy::new()` lists in the panel what every plugin that is on does with data about people. From that, and from what you write in
+its settings, it makes a page for visitors at `/_p/privacy/page`. It doesn't know what your own code keeps, and it is no legal advice.
+
+## Pictures
+
+```rust
+use hive::hive_extras::Images;
+use hive::prelude::*;
+
+fn panel() -> Admin {
+    // First the folder for the copies, which can be thrown away at any time.
+    Admin::new().plugin(Images::new("data/images").folder("/uploads", "data/uploads"))
+}
+# panel();
+```
+
+JPEG and PNG pictures in that folder now go out as WebP, not wider than needed, and without what the camera wrote in them, such
+as the place. The address stays the same; `/uploads/fern.jpg?w=640` gives a smaller one. The originals never change. **Only name
+folders that every visitor may see.**
+
+## Translations
+
+```rust
+use hive::hive_extras::Translations;
+use hive::prelude::*;
+
+#[get("/")]
+async fn home() -> String {
+    state::<Translations>().get("home.title")
+}
+
+fn app(db: Db) -> App {
+    let texts = Translations::new(db)
+        .language("en", "English") // the first one is what you write in your code
+        .language("nl", "Nederlands")
+        .text("home.title", "Welcome");
+    App::new().with(Admin::new().plugin(texts.clone())).state(texts)
+}
+# app(Db::memory());
+```
+
+People change and translate those texts in the panel, and it is on the site at once. A frontend gets them with
+`<script type="module" src="/_p/text/text.js"></script>` and `<h1 data-text="home.title">`.
+
+## Calendar
+
+`Calendar::new(db).panel(Admin::new())` adds a list of events to the panel. On any page:
+
+```html
+<script type="module" src="/_p/calendar/calendar.js"></script>
+<div data-hive-calendar></div>
+<div data-hive-calendar="month"></div>
+```
+
+People can add it to the calendar on their phone with `/_p/calendar/calendar.ics`, and it stays up to date there.
+
+## Mail and newsletter
+
+```rust
+use hive::hive_extras::{Letter, Mail, Newsletter};
+use hive::prelude::*;
+
+#[post("/order")]
+async fn order() -> Reply {
+    let letter = Letter::new("ada@example.com", "Your order").text("It is on its way.");
+    state::<Mail>().send(letter).await?;
+    Ok("Thank you".into_response())
+}
+
+fn app(db: Db) -> App {
+    let mail = Mail::new();
+    let admin = Admin::new().plugin(mail.clone());
+    App::new()
+        .with(Newsletter::new(db, mail.clone()).panel(admin))
+        .state(mail)
+}
+# app(Db::memory());
+```
+
+People fill in a mail server (SMTP) in the panel. It can also tell you when something happens, such as `form.sent`.
+
+To sign up for the newsletter, a page needs no script:
+
+```html
+<form method="post" action="/_p/letter/join">
+  <input name="email" type="email" aria-label="Email" required>
+  <button>Sign up</button>
+</form>
+```
+
+- Someone only gets it after pressing a button in a first mail, and every newsletter has a link to stop.
+- It is sent bit by bit, as fast as your mail provider allows, and goes on where it was after a restart.
+- It doesn't count who opens it or what they click.
+- Whether mail ends up as spam depends on your domain: set up SPF, DKIM and DMARC at your provider.
+
+## A test copy
+
+```rust
+use hive::hive_extras::TestCopy;
+use hive::prelude::*;
+
+fn panel(db: Db) -> Admin {
+    Admin::new().plugin(
+        TestCopy::new("data/test") // where the copy is kept
+            .database(db)
+            .files("data/uploads") // copied
+            .reads("static")       // the same files, as nobody changes them
+            .env("PAYMENT_KEY", ""), // other settings than the real site has
+    )
+}
+# panel(Db::memory());
+```
+
+One button starts the same program next to the real one, with a copy of its data, at a port of its own. In it, plugins that send
+something or cost money are off, the secrets of the panel are left out, and only people who log in to the panel can see it. In your own
+code, `is_test_copy()` says where you are. It works with SQLite, on a server where the app may start programs.
+
+## Tables
+
+`Admin::new().plugin(Tables::new(db))` shows the tables of SQLite or Postgres in the panel: search, sort, ask a question in SQL and
+save the answer for a spreadsheet. **Only people with full rights can use it.**
+
+- It only reads, and the database itself guards that. `Tables::new(db).may_change()` adds a separate button that changes data.
+- With the feature `mongodb`, `.mongo(mongo)` adds the collections of MongoDB, or `Tables::of_mongo(mongo)` shows only those. They can only
+  be read.
+- It shows everything in the database, also what your app keeps secret, such as password hashes.
+- A question takes at most 15 seconds. On Postgres, some functions can do more than read if the user of your app is a superuser, so
+  don't give it such a user.

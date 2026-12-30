@@ -393,3 +393,89 @@ async fn an_address_that_makes_no_sense() {
         assert!(error.contains(says) && !error.contains("geheim"), "{error}");
     }
 }
+
+/// What a person types in a tool can read and never change anything, whatever they try.
+#[tokio::test]
+async fn looking_changes_nothing() {
+    let limit = std::time::Duration::from_secs(1);
+    for place in places().await {
+        let db = &place.db;
+        db.run("CREATE TABLE ferns (name TEXT, size BIGINT)", params![])
+            .await
+            .unwrap();
+        for (name, size) in [("tree", Some(9)), ("wall", None), ("lady; DROP", Some(3))] {
+            let sql = "INSERT INTO ferns VALUES ($1, $2)";
+            db.run(sql, params![name, size]).await.unwrap();
+        }
+        let seen = db
+            .look("SELECT name, size FROM ferns ORDER BY name; ", 2, limit)
+            .await
+            .unwrap();
+        assert_eq!(seen.columns, ["name", "size"]);
+        let text = |text: &str| Some(text.to_string());
+        assert_eq!(
+            seen.rows,
+            [[text("lady; DROP"), text("3")], [text("tree"), text("9")]]
+        );
+        assert!(seen.more);
+        let none = db
+            .look("SELECT * FROM ferns WHERE 1 = 0", 9, limit)
+            .await
+            .unwrap();
+        assert_eq!(
+            (none.columns.len(), none.rows.len(), none.more),
+            (2, 0, false)
+        );
+        assert!(
+            !db.look("EXPLAIN SELECT * FROM ferns", 99, limit)
+                .await
+                .unwrap()
+                .rows
+                .is_empty()
+        );
+
+        let other = std::env::temp_dir().join("hive-other.db");
+        let attach = format!("ATTACH '{}' AS other", other.display());
+        for wrong in [
+            "DELETE FROM ferns",
+            "SELECT 1; DELETE FROM ferns",
+            "SELECT 1; COMMIT; DELETE FROM ferns",
+            "WITH gone AS (SELECT 1) DELETE FROM ferns",
+            "WITH gone AS (DELETE FROM ferns RETURNING *) SELECT * FROM gone",
+            "/* SELECT */ DROP TABLE ferns",
+            "EXPLAIN ANALYZE DELETE FROM ferns",
+            "COMMIT",
+            "PRAGMA query_only = OFF",
+            "SET TRANSACTION READ WRITE",
+            "SELECT * INTO other FROM ferns",
+            "SELECT set_config('transaction_read_only', 'off', false)",
+            attach.as_str(),
+            "SELECT * FROM nothing",
+            "",
+        ] {
+            assert!(db.look(wrong, 9, limit).await.is_err(), "{wrong}");
+        }
+        let count: i64 = db
+            .value("SELECT COUNT(*) FROM ferns", params![])
+            .await
+            .unwrap();
+        assert_eq!(count, 3);
+
+        // Something that never ends, and then everything still works.
+        let endless = "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n) SELECT COUNT(*) FROM n";
+        let started = std::time::Instant::now();
+        assert!(db.look(endless, 9, limit).await.is_err());
+        assert!(started.elapsed().as_secs() < 5);
+        db.run("INSERT INTO ferns VALUES ('new', 1)", params![])
+            .await
+            .unwrap();
+        assert_eq!(
+            db.look("SELECT * FROM ferns", 9, limit)
+                .await
+                .unwrap()
+                .rows
+                .len(),
+            4
+        );
+    }
+}

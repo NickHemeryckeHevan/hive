@@ -37,9 +37,26 @@ pub use hive_macros::AdminModel;
 #[cfg(feature = "shop")]
 pub use hexashop::{self, Hexashop};
 
+#[cfg(feature = "cache")]
+pub use hive_cache::{self, Cache, cache};
+#[cfg(feature = "mongodb")]
+pub use hive_mongo::{self, Mongo, doc, mongo};
+
 #[cfg(feature = "compression")]
 pub use hive_compress::{self, Compression};
-#[cfg(any(feature = "forms", feature = "seo", feature = "backup"))]
+#[cfg(any(
+    feature = "backup",
+    feature = "calendar",
+    feature = "cookies",
+    feature = "forms",
+    feature = "images",
+    feature = "languages",
+    feature = "mail",
+    feature = "privacy",
+    feature = "seo",
+    feature = "tables",
+    feature = "test-copy"
+))]
 pub use hive_extras;
 
 #[cfg(feature = "docs")]
@@ -107,6 +124,11 @@ pub mod prelude {
 
     #[cfg(feature = "shop")]
     pub use hexashop::{self, Hexashop};
+
+    #[cfg(feature = "cache")]
+    pub use hive_cache::{self, Cache, cache};
+    #[cfg(feature = "mongodb")]
+    pub use hive_mongo::{self, Mongo, doc, mongo};
 
     #[cfg(feature = "compression")]
     pub use hive_compress::{self, Compression};

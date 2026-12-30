@@ -1,0 +1,35 @@
+# The app and its database. The passwords come from .env.
+#
+#   docker compose up -d db      only the database, while you develop with `hive run --debug`
+#   docker compose up --build    both
+services:
+  db:
+    image: docker.io/library/postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: app
+      POSTGRES_DB: app
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set it in .env}
+    volumes:
+      - db:/var/lib/postgresql/data
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432" # only for this computer
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U app"]
+      interval: 2s
+      retries: 30
+
+  app:
+    build: .
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgres://app:${POSTGRES_PASSWORD}@db:5432/app
+      HIVE_SECRET_KEY: ${HIVE_SECRET_KEY:?set it in .env}
+    ports:
+      - "127.0.0.1:5000:5000"
+
+volumes:
+  db:

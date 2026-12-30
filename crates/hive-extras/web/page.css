@@ -1,0 +1,10 @@
+/* Pages that plugins make for visitors. */
+body { margin: 0; background: #f4f6f5; color: #1c2b27; font: 1.0625rem/1.6 system-ui, sans-serif; }
+main { box-sizing: border-box; max-width: 44rem; margin: 0 auto; padding: clamp(24px, 8vw, 72px) 20px; overflow-wrap: anywhere; }
+h1 { font-size: 1.75rem; line-height: 1.25; margin: 0 0 16px; }
+h2 { font-size: 1.1875rem; margin: 32px 0 8px; }
+p, ul { margin: 0 0 12px; }
+li { margin: 4px 0; }
+a { color: #1f6656; }
+button { min-height: 44px; padding: 0 24px; border: 0; border-radius: 10px; background: #1f6656; color: #fff; font: inherit; font-weight: 600; cursor: pointer; }
+:is(button, a):focus-visible { outline: 3px solid #1f6656; outline-offset: 2px; }

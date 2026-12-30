@@ -9,9 +9,11 @@ use chrono::{DateTime, NaiveDate, NaiveDateTime, NaiveTime, Utc};
 use deadpool_postgres::{Manager, ManagerConfig, Object, RecyclingMethod, Runtime};
 use rustls::pki_types::CertificateDer;
 use rustls::pki_types::pem::PemObject;
+use tokio_postgres::SimpleQueryMessage;
 use tokio_postgres::error::SqlState;
 use tokio_postgres::types::{Format, FromSql, IsNull, Kind, ToSql, Type, to_sql_checked};
 
+use crate::look::{Seen, cut};
 use crate::migrate::{File, TABLE, to_run};
 use crate::row::Cell;
 use crate::{DbError, Param, Result, Row};
@@ -66,6 +68,55 @@ impl Pool {
         let tx = Tx(Some(Box::new(conn)));
         batch(tx.conn()?, "BEGIN").await?;
         Ok(tx)
+    }
+
+    pub async fn look(
+        &self,
+        sql: &str,
+        explains: bool,
+        most: usize,
+        limit: Duration,
+    ) -> Result<Seen> {
+        // Never committed: when this is dropped, however that comes, everything is undone.
+        let tx = self.begin().await?;
+        let conn = tx.conn()?;
+        let millis = limit.as_millis();
+        batch(conn, "SET TRANSACTION READ ONLY").await?;
+        batch(conn, &format!("SET LOCAL statement_timeout = {millis}")).await?;
+        // Postgres refuses more than one question here, so what follows is one too.
+        let one = conn.prepare(sql).await.map_err(|e| explain(e, sql))?;
+        if !one.params().is_empty() {
+            return Err(DbError::query("write the value itself, and not $1", sql));
+        }
+        let columns = one.columns().iter().map(|c| c.name().to_string()).collect();
+        // As text, so it doesn't matter which type something has.
+        let rows = match explains {
+            true => conn.simple_query(sql).await,
+            false => {
+                // Bit by bit, or a large table would first come in whole.
+                let open = format!("DECLARE hive_look NO SCROLL CURSOR FOR {sql}");
+                batch(conn, &open).await?;
+                conn.simple_query(&format!("FETCH {} FROM hive_look", most + 1))
+                    .await
+            }
+        };
+        let mut seen = Seen {
+            columns,
+            ..Seen::default()
+        };
+        for message in rows.map_err(|e| explain(e, sql))? {
+            let SimpleQueryMessage::Row(row) = message else {
+                continue;
+            };
+            if seen.rows.len() == most {
+                seen.more = true;
+                break;
+            }
+            let read = |i| row.get(i).map(|text: &str| cut(text.to_string()));
+            seen.rows.push((0..row.len()).map(read).collect());
+        }
+        tx.end("ROLLBACK").await?;
+        Ok(seen)
     }
 
     pub async fn migrate(&self, files: Vec<File>) -> Result<()> {

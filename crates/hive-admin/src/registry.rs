@@ -339,6 +339,36 @@ impl Registry {
         Arc::clone(&self.data.read().unwrap_or_else(PoisonError::into_inner))
     }
 
+    pub fn for_a_copy(&self) -> PluginData {
+        let data = self.data();
+        let mut copy = PluginData::default();
+        for entry in self.entries().iter().filter(|entry| !entry.uploaded) {
+            let key = &entry.info.key;
+            let Some(state) = data.plugins.get(key) else {
+                continue;
+            };
+            let secret = |name: &str| {
+                let found = entry.info.settings.iter().find(|s| s.key == name);
+                found.is_none_or(|s| matches!(s.kind, SettingKind::Secret))
+            };
+            let does_things = (entry.needs.iter())
+                .any(|need| matches!(need, Need::SendsTo(_) | Need::CostsMoney))
+                || entry
+                    .info
+                    .settings
+                    .iter()
+                    .any(|s| matches!(s.kind, SettingKind::Secret));
+            let mut state = PluginState {
+                on: state.on && !does_things,
+                settings: state.settings.clone(),
+                ..PluginState::default()
+            };
+            state.settings.retain(|name, _| !secret(name));
+            copy.plugins.insert(key.clone(), state);
+        }
+        copy
+    }
+
     pub fn state(&self, key: &str) -> PluginState {
         self.data().plugins.get(key).cloned().unwrap_or_default()
     }

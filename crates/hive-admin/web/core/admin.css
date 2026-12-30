@@ -44,7 +44,7 @@ body.hive-admin, body:has(.hive-admin) { margin: 0; }
 }
 .hive-admin input[type=checkbox] { width: 18px; height: 18px; margin: 0; flex: none; accent-color: var(--moss); }
 .hive-admin textarea { display: block; resize: vertical; }
-.hive-admin .code { font-family: ui-monospace, monospace; font-size: 13.5px; }
+.hive-admin .code, .hive-admin textarea.code { font-family: ui-monospace, monospace; font-size: 13.5px; }
 .hive-admin :is(.short, input[type=date], input[type=datetime-local]) { max-width: 240px; }
 .hive-admin .field { margin-bottom: 18px; }
 .hive-admin .field > label:not(.check), .hive-admin .field > .label { display: block; font-weight: 550; margin-bottom: 4px; }
@@ -183,6 +183,9 @@ body.hive-admin, body:has(.hive-admin) { margin: 0; }
 /* --- lists --- */
 .hive-admin .tools { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 24px; margin-bottom: 14px; }
 .hive-admin .search { display: flex; gap: 8px; width: 320px; max-width: 100%; margin: 0; }
+.hive-admin .search:has(select) { width: auto; flex-wrap: wrap; align-items: center; }
+.hive-admin .search select { width: auto; max-width: 100%; }
+.hive-admin .search:has(select) input[type=search] { width: 220px; }
 .hive-admin .filter { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; }
 .hive-admin .filter > span { color: var(--soft); margin-right: 6px; }
 .hive-admin .filter a { padding: 4px 10px; border-radius: 6px; text-decoration: none; }

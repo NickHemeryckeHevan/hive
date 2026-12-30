@@ -232,7 +232,8 @@ pub enum Need {
 }
 
 impl Need {
-    pub(crate) fn in_words(&self) -> String {
+    /// As the plugin store says it.
+    pub fn in_words(&self) -> String {
         match self {
             Self::ReadsPeople => "Sees data about people.".to_string(),
             Self::SendsTo(service) => format!("Sends data to {service}."),
@@ -373,8 +374,8 @@ pub(crate) fn hears(wanted: &str, name: &str) -> bool {
 }
 
 /// What a visitor must agree to before the browser may load something. Hive only passes it on:
-/// asking is up to your frontend.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize)]
+/// asking is up to your frontend, or to the plugin `Cookies` of `hive-extras`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Consent {
     /// The site needs it; no question asked.
@@ -672,9 +673,27 @@ impl Head {
         self.tag("link", &[("rel", rel), ("href", href)])
     }
 
+    /// `<link rel="alternate" hreflang="nl" href="…">`: the same page in another language.
+    pub fn alternate(&mut self, language: &str, href: &str) -> &mut Self {
+        let tag = [("rel", "alternate"), ("hreflang", language), ("href", href)];
+        self.tag("link", &tag)
+    }
+
     /// `<script src="…" async></script>`. Declare its host with [`Need::LoadsInBrowser`].
     pub fn script(&mut self, src: &str) -> &mut Self {
         self.tag("script", &[("src", src), ("async", "")])
+    }
+
+    /// The same with data that the script reads, such as `data-site`.
+    ///
+    /// # Panics
+    /// When a name doesn't start with `data-`.
+    pub fn script_with(&mut self, src: &str, data: &[(&'static str, &str)]) -> &mut Self {
+        for (name, _) in data {
+            assert!(name.starts_with("data-"), "`{name}` is no name for data");
+        }
+        let start = [("src", src), ("async", "")];
+        self.tag("script", &[&start, data].concat())
     }
 
     fn tag(&mut self, name: &'static str, attributes: &[(&'static str, &str)]) -> &mut Self {
@@ -694,7 +713,7 @@ impl Tag {
         let get = |name| self.attributes.get(name).map(String::as_str);
         match self.name {
             "script" => get("src"),
-            "link" if get("rel") != Some("canonical") => get("href"),
+            "link" if !matches!(get("rel"), Some("canonical" | "alternate")) => get("href"),
             _ => None,
         }
     }

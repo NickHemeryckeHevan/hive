@@ -1,55 +1,18 @@
 //! The plugins in a whole app, through their addresses. Forms on SQLite and, with
 //! HIVE_TEST_POSTGRES, on Postgres. The storage service is pretended.
 
+mod common;
+
 use std::collections::BTreeMap;
-use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-use hive::hive_admin::{Ctx, Front, JsonFile, Plugin, PluginInfo};
+use hive::hive_admin::{Ctx, Plugin, PluginInfo};
 use hive::hive_extras::backup::Call;
 use hive::hive_extras::{Backup, Form, Forms, Seo, SitePage, open_backup};
 use hive::prelude::*;
 use serde_json::Value;
 
-fn folder() -> PathBuf {
-    let name = format!("hive-extras-{}", uuid::Uuid::new_v4().simple());
-    let folder = std::env::temp_dir().join(name);
-    std::fs::create_dir(&folder).unwrap();
-    folder
-}
-
-/// An app with this panel, and someone who is logged in to it.
-async fn app(admin: Admin, build: impl FnOnce(App) -> App) -> TestClient {
-    let admin = admin
-        .front(Front::app("/nonexistent/admin.html"))
-        .plugin_store(JsonFile::new(folder().join("plugins.json")))
-        .login_with(|_, password| async move { Ok(password == "good") });
-    let config = Config::new().set("DEBUG", false).set("SECRET_KEY", "k");
-    let app = App::new().config(config).with(SessionConfig::default());
-    let c = TestClient::from_app(build(app.with(admin)));
-    let who = json!({ "name": "rosa", "password": "good" });
-    let r = c.post("/admin/api/login").json(&who).send().await;
-    r.assert_status(200);
-    c
-}
-
-async fn switch_on(c: &TestClient, key: &str, settings: Value) -> (u16, Value) {
-    let body = json!({ "on": true, "settings": settings });
-    let path = format!("/admin/api/plugins/{key}");
-    let r = c.put(&path).json(&body).send().await;
-    (r.status().as_u16(), r.json())
-}
-
-async fn try_out(c: &TestClient, key: &str) -> (u16, Value) {
-    let path = format!("/admin/api/plugins/{key}/try");
-    let r = c.post(&path).json(&json!({})).send().await;
-    (r.status().as_u16(), r.json())
-}
-
-async fn get(c: &TestClient, path: &str) -> (u16, Value) {
-    let r = c.get(path).send().await;
-    (r.status().as_u16(), r.json())
-}
+use common::{app, databases, folder, get, switch_on, try_out};
 
 // --- forms ---
 
@@ -77,20 +40,6 @@ fn contact() -> Form {
                 .into(),
         ..Form::default()
     }
-}
-
-async fn databases() -> Vec<Db> {
-    let mut all = vec![Db::memory()];
-    if let Ok(admin) = std::env::var("HIVE_TEST_POSTGRES") {
-        let name = format!("hive_{}", uuid::Uuid::new_v4().simple());
-        let make = format!("CREATE DATABASE {name}");
-        Db::open(&admin).run(&make, params![]).await.unwrap();
-        all.push(Db::open(format!(
-            "{}/{name}",
-            admin.rsplit_once('/').unwrap().0
-        )));
-    }
-    all
 }
 
 async fn send(c: &TestClient, body: Value) -> (u16, Value) {

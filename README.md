@@ -62,7 +62,8 @@ async fn main() -> Result<(), HiveError> {
 
 Run it with `hive run --debug`: it restarts when you change code, shows template edits at once and
 puts error details on the page. `hive new myapp` makes a complete project: an API
-with docs, a SQLite database, a nightly job, tests and a Dockerfile.
+with docs, a SQLite database, a nightly job, tests and a Dockerfile. With `--postgres` it uses Postgres, and a
+`compose.yaml` that starts the database, or the app and the database together.
 
 ---
 
@@ -234,6 +235,18 @@ tx.commit().await?;
   may start at the same time.
 - Values always go through `params!`, so they can't change the query. `$1` works in both databases.
 - Use `err.is_duplicate()` for "already exists".
+- `db().look(sql, 200, limit)` answers a question that a person typed, and can't change anything.
+
+**MongoDB**: feature `mongodb`, with the official driver. `App::new().with(Mongo::from_env())` opens `MONGODB_URL`, and then
+`mongo().collection("plants")`. See [`crates/hive-mongo`](crates/hive-mongo/README.md).
+
+**Cache**: feature `cache`, or `redis` to share it between servers. See [`crates/hive-cache`](crates/hive-cache/README.md).
+
+```rust
+App::new().with(Cache::from_env()) // the Redis in REDIS_URL, or else memory
+
+let text: String = cache().get_or("weather", ten_minutes, || async { slow().await }).await?;
+```
 
 ---
 
@@ -537,11 +550,11 @@ Hexashop::new(db.clone()).panel(Admin::new())
 People pay with Mollie, Stripe, a bank transfer or when they get their order. See
 [`crates/hexashop`](crates/hexashop/README.md).
 
-#### Forms, SEO and backups
+#### Ready-made plugins
 
-Three more, each a feature of its own (`forms`, `seo`, `backup`): forms that people make in the panel, with the answers; a sitemap,
-descriptions, and a daily look for broken links and slow pages; and backups locked with a password, here and at a storage
-service. See [`crates/hive-extras`](crates/hive-extras/README.md).
+Each is a feature of its own: `forms` that people make in the panel, `seo`, `backup`, `cookies`, `privacy`, `images` that load fast,
+`languages`, `calendar`, `mail`, `newsletter`, `test-copy`, and `tables` to look in the database. See
+[`crates/hive-extras`](crates/hive-extras/README.md).
 
 ---
 
@@ -562,6 +575,7 @@ service. See [`crates/hive-extras`](crates/hive-extras/README.md).
 | `HEADER_TIMEOUT`, `BODY_TIMEOUT` | Seconds a client may keep the server waiting | 30 |
 | `SHUTDOWN_TIMEOUT` | Seconds running requests get to finish on Ctrl+C or SIGTERM | 30 |
 | `DATABASE_URL` | Which database `Db::from_env()` opens (environment only, without `HIVE_`) | |
+| `MONGODB_URL`, `REDIS_URL` | The same for `Mongo::from_env()` and `Cache::from_env()` | |
 | `HIVE_LOG_FORMAT` | `json` for logs a machine reads (environment only) | text |
 | `HIVE_HOST`, `HIVE_PORT` | Replace the address given to `.run(...)` (environment only) | |
 
@@ -617,7 +631,7 @@ service. See [`crates/hive-extras`](crates/hive-extras/README.md).
 | [`crates/hive`](crates/hive) | Facade crate re-exporting all enabled components via `hive::prelude::*` |
 | [`crates/hive-core`](crates/hive-core) | `App`, `Blueprint`, Flask-converter router, `url_for`, extractors, `IntoResponse`, hooks, `G`, `Config`, `HttpError`, CORS, limits, health checks, events, Hyper 1.x server |
 | [`crates/hive-macros`](crates/hive-macros) | Proc-macros: `#[route]`, `#[get]`, `#[post]`, `#[put]`, `#[delete]`, `#[patch]`, `#[head]`, `#[websocket]`, `#[before_request]`, `#[after_request]`, `#[teardown_request]`, `#[errorhandler]`, `#[derive(Schema)]`, `#[job]`, `#[every]`, `#[daily]`, `migrations!` |
-| [`crates/hive-extras`](crates/hive-extras) | Forms, SEO and backups, as plugins of the admin panel |
+| [`crates/hive-extras`](crates/hive-extras) | Forms, SEO, backups, a newsletter, a calendar and more, as plugins of the admin panel |
 | [`crates/hive-session`](crates/hive-session) | Signed cookie sessions, sessions in memory, files or your own `SessionStore`, key rotation, flash messages |
 | [`crates/hive-templates`](crates/hive-templates) | MiniJinja template engine with autoescaping and Flask-style context globals |
 | [`crates/hive-static`](crates/hive-static) | Static files, `send_from_directory` and `send_file` with ranges, ETag & path-traversal protection |
@@ -628,6 +642,8 @@ service. See [`crates/hive-extras`](crates/hive-extras/README.md).
 | [`crates/hive-compress`](crates/hive-compress) | Brotli and gzip |
 | [`crates/hive-docs`](crates/hive-docs) | API docs page, OpenAPI and the TypeScript client |
 | [`crates/hive-db`](crates/hive-db) | SQLite and Postgres, only with the features `sqlite` and `postgres` |
+| [`crates/hive-mongo`](crates/hive-mongo) | MongoDB, only with the feature `mongodb` |
+| [`crates/hive-cache`](crates/hive-cache) | Remember things in memory or Redis, only with the features `cache` and `redis` |
 | [`crates/hive-jobs`](crates/hive-jobs) | Queue and schedules, only with the feature `jobs` |
 | [`crates/hive-testing`](crates/hive-testing) | In-process `TestClient` with persistent cookie jar and response assertions |
 | [`crates/hive-cli`](crates/hive-cli) | Developer CLI (`hive new`, `hive run`, `hive routes`, `hive types`, `hive openapi`, `hive admin front`) |

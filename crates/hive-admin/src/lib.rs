@@ -56,7 +56,7 @@ use auth::{Access, Auth, FullRights};
 pub use cells::Cell;
 use cells::MOST_CELLS;
 pub use front::Front;
-pub use hooks::{AdminHandle, admin};
+pub use hooks::{AdminHandle, PluginOn, admin};
 pub use model::{AdminModel, Field, Kind, Look, ModelMeta};
 pub use plugin::{
     Consent, Ctx, Event, Found, Head, Health, Job, Need, Plugin, PluginInfo, Route, Screen,

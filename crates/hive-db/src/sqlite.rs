@@ -8,6 +8,7 @@ use rusqlite::types::{ToSqlOutput, ValueRef};
 use rusqlite::{Connection, ErrorCode, Statement, ToSql};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
+use crate::look::{Seen, cut};
 use crate::migrate::{File, TABLE, to_run};
 use crate::row::Cell;
 use crate::{DbError, Param, Result, Row};
@@ -131,6 +132,38 @@ impl Pool {
             .await
     }
 
+    pub async fn look(&self, sql: &str, most: usize, limit: Duration) -> Result<Seen> {
+        let sql = sql.to_string();
+        // Only to stop it: this connection is not used for anything else meanwhile.
+        let (tell, stop) = tokio::sync::oneshot::channel();
+        let work = self.with(move |lease| {
+            let conn = lease.conn()?;
+            let _ = tell.send(conn.get_interrupt_handle());
+            batch(conn, "PRAGMA query_only = ON")?;
+            let seen = look(conn, &sql, most);
+            batch(conn, "PRAGMA query_only = OFF")?;
+            seen
+        });
+        tokio::pin!(work);
+        let late = async {
+            let Ok(handle) = stop.await else {
+                return std::future::pending().await;
+            };
+            tokio::time::sleep(limit).await;
+            handle.interrupt();
+        };
+        tokio::select! {
+            seen = &mut work => seen,
+            () = late => work.await.map_err(|e| match e {
+                DbError::Query { sql, .. } => {
+                    let message = format!("stopped after {} seconds", limit.as_secs());
+                    DbError::Query { message, sql }
+                }
+                other => other,
+            }),
+        }
+    }
+
     pub async fn begin(&self) -> Result<Tx> {
         self.with(|lease| {
             // Take the right to write now: asking for it halfway can fail.
@@ -230,6 +263,37 @@ fn migrate(conn: &Connection, files: Vec<File>) -> Result<()> {
 
 fn batch(conn: &Connection, sql: &str) -> Result<()> {
     conn.execute_batch(sql).map_err(|e| explain(e, sql))
+}
+
+fn look(conn: &Connection, sql: &str, most: usize) -> Result<Seen> {
+    let mut stmt = conn.prepare(sql).map_err(|e| explain(e, sql))?;
+    if !stmt.readonly() {
+        return Err(DbError::query("this changes something", sql));
+    }
+    let columns = stmt.column_names().iter().map(|n| n.to_string()).collect();
+    let mut seen = Seen {
+        columns,
+        ..Seen::default()
+    };
+    let count = seen.columns.len();
+    let mut rows = stmt.raw_query();
+    while let Some(row) = rows.next().map_err(|e| explain(e, sql))? {
+        if seen.rows.len() == most {
+            seen.more = true;
+            break;
+        }
+        let read = |i| {
+            Ok(match row.get_ref(i).map_err(|e| explain(e, sql))? {
+                ValueRef::Null => None,
+                ValueRef::Integer(n) => Some(n.to_string()),
+                ValueRef::Real(n) => Some(n.to_string()),
+                ValueRef::Text(text) => Some(cut(String::from_utf8_lossy(text).into_owned())),
+                ValueRef::Blob(bytes) => Some(format!("({} bytes)", bytes.len())),
+            })
+        };
+        seen.rows.push((0..count).map(read).collect::<Result<_>>()?);
+    }
+    Ok(seen)
 }
 
 fn ask(conn: &Connection, sql: &str, params: &[Param]) -> Result<Vec<Row>> {

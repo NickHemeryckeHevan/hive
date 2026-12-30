@@ -1,0 +1,24 @@
+/* The calendar. Change the colours with these variables on `.hive-calendar`. */
+.hive-calendar { --main: var(--calendar-main, #1f6656); --soft: var(--calendar-soft, #e3f0ec); --line: var(--calendar-line, #00000024); }
+.hive-calendar-top { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; }
+.hive-calendar-top h2 { flex: 1; margin: 0; font-size: 1.375rem; }
+.hive-calendar-top h2::first-letter { text-transform: uppercase; }
+.hive-calendar-top button { width: 44px; height: 44px; border: 1px solid var(--line); border-radius: 10px; background: none; color: inherit; font: inherit; font-size: 1.375rem; line-height: 1; cursor: pointer; }
+.hive-calendar-top button:hover { background: var(--soft); }
+.hive-calendar :is(a, button):focus-visible { outline: 3px solid var(--main); outline-offset: 2px; }
+.hive-month { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; margin-bottom: 20px; }
+.hive-weekday { padding: 4px; font-size: .8125rem; text-align: center; }
+.hive-day { box-sizing: border-box; min-height: 72px; padding: 6px; border: 1px solid var(--line); border-radius: 8px; font-size: .8125rem; line-height: 1.35; overflow: hidden; }
+.hive-day b { display: block; font-weight: 500; }
+.hive-day span { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.hive-day.is-empty { border-color: transparent; }
+.hive-day.has-events { background: var(--soft); border-color: var(--main); }
+.hive-day.is-today b { text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 3px; }
+.hive-events { list-style: none; margin: 0 0 16px; padding: 0; }
+.hive-event { padding: 14px 0; border-top: 1px solid var(--line); }
+.hive-event h3 { margin: 2px 0; font-size: 1.125rem; }
+.hive-event p { margin: 2px 0; max-width: 65ch; }
+.hive-event-about { white-space: pre-line; }
+.hive-event time, .hive-event-place { font-size: .9375rem; }
+.hive-calendar a { color: var(--main); }
+@media (max-width: 36rem) { .hive-day { min-height: 44px; text-align: center; } .hive-day span { display: none; } }

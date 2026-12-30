@@ -9,13 +9,13 @@ description = "A modular, Flask-inspired async Rust backend framework built on t
 [features]
 default = ["macros", "sessions", "templates", "static-files", "websockets", "testing", "compression", "docs"]
 macros = ["dep:hive-macros"]
-sessions = ["dep:hive-session"]
+sessions = ["dep:hive-session", "hive-cache?/sessions"]
 templates = ["dep:hive-templates", "sessions"]
 static-files = ["dep:hive-static"]
 websockets = ["dep:hive-ws"]
 testing = ["dep:hive-testing"]
 # An admin panel like Django's. Not on by default.
-admin = ["dep:hive-admin", "macros", "sessions"]
+admin = ["dep:hive-admin", "macros", "sessions", "hive-mongo?/admin"]
 # The plugin for that panel that sends events of the app to an https address.
 admin-webhook = ["admin", "hive-admin/webhook"]
 # The plugin to log in to that panel with Google or Microsoft.
@@ -24,10 +24,25 @@ admin-sign-in = ["admin", "hive-admin/sign-in"]
 admin-uploads = ["admin", "hive-admin/uploads"]
 # A small shop as a plugin for that panel. Also choose `sqlite` or `postgres`.
 shop = ["admin", "dep:hexashop", "dep:hive-db"]
-# More plugins for that panel. For `forms` and `backup` also choose `sqlite` or `postgres`.
+# More plugins for that panel. Those with `dep:hive-db` also need `sqlite` or `postgres`.
 forms = ["admin", "dep:hive-extras", "dep:hive-db", "hive-extras/forms"]
 seo = ["admin", "dep:hive-extras", "hive-extras/seo"]
 backup = ["admin", "dep:hive-extras", "dep:hive-db", "hive-extras/backup"]
+cookies = ["admin", "dep:hive-extras", "hive-extras/cookies"]
+privacy = ["admin", "dep:hive-extras", "hive-extras/privacy"]
+images = ["admin", "dep:hive-extras", "hive-extras/images"]
+languages = ["admin", "dep:hive-extras", "dep:hive-db", "hive-extras/languages"]
+calendar = ["admin", "dep:hive-extras", "dep:hive-db", "hive-extras/calendar"]
+mail = ["admin", "dep:hive-extras", "hive-extras/mail"]
+newsletter = ["mail", "dep:hive-db", "hive-extras/newsletter"]
+# Look in the database from the panel: `sqlite`, `postgres` and `mongodb`.
+tables = ["admin", "dep:hive-extras", "dep:hive-db", "hive-extras/tables"]
+test-copy = ["admin", "dep:hive-extras", "dep:hive-db", "hive-extras/copy"]
+# Remember what takes long to make: in memory, or with `redis` in Redis.
+cache = ["dep:hive-cache"]
+redis = ["cache", "hive-cache/redis"]
+# MongoDB, next to or instead of SQLite and Postgres.
+mongodb = ["dep:hive-mongo", "macros", "hive-extras?/mongodb"]
 compression = ["dep:hive-compress"]
 docs = ["dep:hive-docs", "macros"]
 # The database helper, for one kind of database or both.
@@ -45,10 +60,12 @@ hive-templates = { workspace = true, optional = true }
 hive-static = { workspace = true, optional = true }
 hive-admin = { workspace = true, optional = true }
 hive-ws = { workspace = true, optional = true }
+hive-cache = { workspace = true, optional = true }
 hive-compress = { workspace = true, optional = true }
 hive-docs = { workspace = true, optional = true }
 hive-extras = { workspace = true, optional = true }
 hive-db = { workspace = true, optional = true }
+hive-mongo = { workspace = true, optional = true }
 hive-jobs = { workspace = true, optional = true }
 hive-testing = { workspace = true, optional = true }
 

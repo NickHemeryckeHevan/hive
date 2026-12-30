@@ -63,7 +63,7 @@ impl Component for StaticFiles {
                 let root = Arc::clone(&root);
                 let cache = Arc::clone(&cache);
                 async move {
-                    let file = find_in_directory(&root, &filename).await?;
+                    let file = find_file(&*root, &filename).await?;
                     serve_file(&file, &cache).await
                 }
             },
@@ -84,7 +84,7 @@ pub async fn send_from_directory(
     directory: impl AsRef<StdPath>,
     filename: &str,
 ) -> Result<Response, HttpError> {
-    let file = find_in_directory(directory.as_ref(), filename).await?;
+    let file = find_file(directory, filename).await?;
     serve_file(&file, DEFAULT_CACHE).await
 }
 
@@ -100,7 +100,12 @@ fn missing<E>(_: E) -> HttpError {
     HttpError::not_found("file not found")
 }
 
-async fn find_in_directory(directory: &StdPath, filename: &str) -> Result<PathBuf, HttpError> {
+/// The path of a file in a folder, for a name that comes from the visitor. It is an error if the file
+/// doesn't exist or is outside that folder.
+pub async fn find_file(
+    directory: impl AsRef<StdPath>,
+    filename: &str,
+) -> Result<PathBuf, HttpError> {
     let rel = StdPath::new(filename);
     let stays_inside = !filename.contains('\0')
         && rel
@@ -109,7 +114,9 @@ async fn find_in_directory(directory: &StdPath, filename: &str) -> Result<PathBu
     if !stays_inside {
         return Err(missing(()));
     }
-    let root = fs::canonicalize(directory).await.map_err(missing)?;
+    let root = fs::canonicalize(directory.as_ref())
+        .await
+        .map_err(missing)?;
     // Follows symlinks, so check where we end up.
     let file = fs::canonicalize(root.join(rel)).await.map_err(missing)?;
     if !file.starts_with(&root) {

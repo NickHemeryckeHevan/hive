@@ -10,11 +10,13 @@ members = [
     "crates/hive-static",
     "crates/hive-ws",
     "crates/hive-admin",
+    "crates/hive-cache",
     "crates/hive-compress",
     "crates/hive-docs",
     "crates/hive-extras",
     "crates/hive-db",
     "crates/hive-jobs",
+    "crates/hive-mongo",
     "crates/hive-plugin",
     "crates/hive-testing",
     "crates/hive-cli",
@@ -39,10 +41,12 @@ hive-session = { path = "crates/hive-session", version = "0.1.0" }
 hive-templates = { path = "crates/hive-templates", version = "0.1.0" }
 hive-static = { path = "crates/hive-static", version = "0.1.0" }
 hive-admin = { path = "crates/hive-admin", version = "0.1.0" }
+hive-cache = { path = "crates/hive-cache", version = "0.1.0" }
 hive-compress = { path = "crates/hive-compress", version = "0.1.0" }
 hive-docs = { path = "crates/hive-docs", version = "0.1.0" }
 hive-extras = { path = "crates/hive-extras", version = "0.1.0" }
 hive-db = { path = "crates/hive-db", version = "0.1.0" }
+hive-mongo = { path = "crates/hive-mongo", version = "0.1.0" }
 hive-jobs = { path = "crates/hive-jobs", version = "0.1.0" }
 hive-ws = { path = "crates/hive-ws", version = "0.1.0" }
 hive-testing = { path = "crates/hive-testing", version = "0.1.0" }

@@ -22,8 +22,18 @@ jobs:
           POSTGRES_PASSWORD: hive
         ports: ["5432:5432"]
         options: --health-cmd "pg_isready -U postgres" --health-interval 2s --health-retries 30
+      redis:
+        image: redis:8-alpine
+        ports: ["6379:6379"]
+        options: --health-cmd "redis-cli ping" --health-interval 2s --health-retries 30
+      mongodb:
+        image: mongo:8
+        ports: ["27017:27017"]
+        options: --health-cmd "mongosh --quiet --eval 'db.runCommand({ ping: 1 })'" --health-interval 5s --health-retries 30
     env:
       HIVE_TEST_POSTGRES: postgres://postgres:hive@127.0.0.1:5432/postgres
+      HIVE_TEST_REDIS: redis://127.0.0.1:6379
+      HIVE_TEST_MONGODB: mongodb://127.0.0.1:27017
       HIVE_TEST_CLIENT: ${{ github.workspace }}/target/api.ts
       HIVE_TEST_PLUGIN: ${{ github.workspace }}/examples/uploaded-plugin/target/wasm32-unknown-unknown/release/order_signal.wasm
     steps:
@@ -52,6 +62,18 @@ jobs:
       - run: cargo check -p hive --no-default-features --features forms,sqlite --locked
       - run: cargo check -p hive --no-default-features --features seo --locked
       - run: cargo check -p hive --no-default-features --features backup,sqlite --locked
+      - run: cargo check -p hive --no-default-features --features cookies,privacy --locked
+      - run: cargo check -p hive --no-default-features --features images --locked
+      - run: cargo check -p hive --no-default-features --features languages,sqlite --locked
+      - run: cargo check -p hive --no-default-features --features calendar,sqlite --locked
+      - run: cargo check -p hive --no-default-features --features mail --locked
+      - run: cargo check -p hive --no-default-features --features newsletter,postgres --locked
+      - run: cargo check -p hive --no-default-features --features test-copy,sqlite --locked
+      - run: cargo check -p hive --no-default-features --features tables,sqlite --locked
+      - run: cargo check -p hive --no-default-features --features tables,sqlite,mongodb --locked
+      - run: cargo check -p hive --no-default-features --features cache --locked
+      - run: cargo check -p hive --no-default-features --features redis --locked
+      - run: cargo check -p hive --no-default-features --features mongodb --locked
       - run: cargo check -p hive-extras --no-default-features --features unlock --locked
       # The cart of the shop. Node runs TypeScript itself from version 24 on.
       - uses: actions/setup-node@v4
@@ -70,3 +92,9 @@ jobs:
           cd "$RUNNER_TEMP/started"
           sed -i "s#git = \"[^\"]*\", tag = \"[^\"]*\"#path = \"$GITHUB_WORKSPACE/crates/hive\"#" Cargo.toml
           cargo test
+      - run: |
+          cargo run --locked --bin hive -- new started-pg --postgres --dir "$RUNNER_TEMP"
+          cd "$RUNNER_TEMP/started-pg"
+          docker compose config --quiet
+          sed -i "s#git = \"[^\"]*\", tag = \"[^\"]*\"#path = \"$GITHUB_WORKSPACE/crates/hive\"#" Cargo.toml
+          DATABASE_URL="$HIVE_TEST_POSTGRES" cargo test

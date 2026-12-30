@@ -13,7 +13,8 @@ use serde::Serialize;
 use serde_json::Value;
 
 use crate::panel::Panel;
-use crate::plugin::{Consent, Ctx, Event, Settings, Tag, Widget};
+use crate::plugin::{Consent, Ctx, Event, Need, Settings, Tag, Widget};
+use crate::plugin_store::PluginData;
 use crate::registry::{Active, reason};
 
 /// Where the public addresses of plugins are.
@@ -31,6 +32,16 @@ pub(crate) struct Shared(pub Arc<Panel>);
 pub struct AdminHandle {
     pub(crate) app: CompiledApp,
     pub(crate) panel: Arc<Panel>,
+}
+
+/// A plugin that is on: see [`AdminHandle::plugins_on`].
+#[derive(Debug, Clone)]
+pub struct PluginOn {
+    pub key: String,
+    pub name: String,
+    pub needs: Vec<Need>,
+    /// What visitors must agree to before their browser loads all of it.
+    pub asks: Vec<Consent>,
 }
 
 /// The admin panel of this app: `admin().event("order.created", &order)`.
@@ -99,6 +110,52 @@ impl AdminHandle {
     /// The name of the visitor, if they are logged in to the panel. Only in a request.
     pub async fn who(&self) -> Option<String> {
         self.panel.person_here().await.map(|person| person.name)
+    }
+
+    /// Whether the visitor may change plugins. Only in a request.
+    pub async fn has_full_rights(&self) -> bool {
+        self.panel
+            .person_here()
+            .await
+            .is_some_and(|person| person.full)
+    }
+
+    /// Where the panel is: `/admin`.
+    pub fn url(&self) -> &str {
+        &self.panel.url
+    }
+
+    /// What the panel keeps, for a copy of the site that must not do real things: without secrets, and
+    /// with the plugins off that send something, cost money or need a secret.
+    pub fn plugins_for_a_copy(&self) -> PluginData {
+        self.panel.plugins.for_a_copy()
+    }
+
+    /// The settings of another plugin, if it is on. They may hold secrets: use them, and don't show
+    /// them to anyone.
+    pub fn settings_of(&self, key: &str) -> Option<Arc<Settings>> {
+        let active = self.panel.plugins.active();
+        let plugin = active.iter().find(|p| p.key == key)?;
+        Some(Arc::clone(&plugin.settings))
+    }
+
+    /// The plugins that are on, and what each has to do with people and other services.
+    pub fn plugins_on(&self) -> Vec<PluginOn> {
+        let active = self.panel.plugins.active();
+        let view = active.iter().map(|plugin| {
+            let mut asks: Vec<Consent> = plugin.tags.iter().map(|tag| tag.consent).collect();
+            asks.extend(plugin.widget.as_ref().map(|widget| widget.consent));
+            asks.retain(|consent| *consent != Consent::Necessary);
+            asks.sort_unstable();
+            asks.dedup();
+            PluginOn {
+                key: plugin.key.clone(),
+                name: plugin.entry.info.name.clone(),
+                needs: plugin.entry.needs.clone(),
+                asks,
+            }
+        });
+        view.collect()
     }
 
     /// The events that the app ([`Admin::event`](crate::Admin::event)) and its plugins can send.

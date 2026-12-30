@@ -12,6 +12,8 @@ use hive_core::{BoxFuture, HttpError, IntoResponse, Method, Response, header, re
 
 use check::Report;
 
+use crate::util::{escape, is_path, is_site};
+
 /// What a sitemap may hold.
 const MOST_PAGES: usize = 50_000;
 
@@ -79,18 +81,6 @@ fn site(settings: &Settings) -> &str {
     settings.get("site").trim().trim_end_matches('/')
 }
 
-fn is_site(text: &str) -> bool {
-    let fits = |c: char| c.is_ascii_alphanumeric() || ".-:".contains(c);
-    let host = text
-        .strip_prefix("https://")
-        .or(text.strip_prefix("http://"));
-    host.is_some_and(|host| !host.is_empty() && host.chars().all(fits))
-}
-
-fn is_path(path: &str) -> bool {
-    path.starts_with('/') && !path.starts_with("//") && !path.contains([' ', '#', '\\'])
-}
-
 impl Seo {
     pub fn new() -> Self {
         Self::default()
@@ -153,11 +143,6 @@ impl Seo {
         *self.report() = Some(report);
         Ok(said)
     }
-}
-
-fn escape(text: &str) -> String {
-    let text = text.replace('&', "&amp;").replace('<', "&lt;");
-    text.replace('>', "&gt;").replace('"', "&quot;")
 }
 
 fn robots(settings: &Settings) -> String {

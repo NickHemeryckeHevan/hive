@@ -1,0 +1,25 @@
+[package]
+name = "hive-mongo"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "MongoDB for Hive apps: one address, a health check, and collections in the admin panel"
+readme = "README.md"
+
+[features]
+# Collections as items in the admin panel.
+admin = ["dep:hive-admin"]
+
+[dependencies]
+futures-util.workspace = true
+hive-admin = { workspace = true, optional = true }
+hive-core.workspace = true
+mongodb = { version = "3", default-features = false, features = ["compat-3-0-0", "dns-resolver", "rustls-tls"] }
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+
+[dev-dependencies]
+hive = { workspace = true, features = ["admin", "mongodb"] }
+uuid.workspace = true

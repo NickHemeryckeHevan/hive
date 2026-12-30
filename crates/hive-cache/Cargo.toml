@@ -1,0 +1,29 @@
+[package]
+name = "hive-cache"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Remember answers that take long to make, for Hive apps: in memory or in Redis"
+readme = "README.md"
+
+[features]
+# Keep it in Redis, which several servers share.
+redis = ["dep:redis"]
+# Also keep sessions in it.
+sessions = ["dep:hive-session"]
+
+[dependencies]
+hive-core.workspace = true
+hive-session = { workspace = true, optional = true }
+redis = { version = "1.8", default-features = false, features = [
+    "connection-manager", "tokio-comp", "tokio-rustls-comp",
+], optional = true }
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+hive = { workspace = true, features = ["redis"] }
+uuid.workspace = true

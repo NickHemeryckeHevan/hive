@@ -15,6 +15,8 @@
 #[cfg(not(any(feature = "sqlite", feature = "postgres")))]
 compile_error!("choose a database: add the feature `sqlite` or `postgres` to `hive`");
 
+#[cfg(any(feature = "sqlite", feature = "postgres"))]
+mod look;
 mod migrate;
 mod param;
 #[cfg(feature = "postgres")]
@@ -29,6 +31,8 @@ use hive_core::{App, Component, HttpError};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
+#[cfg(any(feature = "sqlite", feature = "postgres"))]
+pub use look::Seen;
 pub use migrate::Migrations;
 pub use param::Param;
 pub use row::Row;
@@ -202,6 +206,13 @@ impl Db {
         Ok(self.0.pool.get_or_init(|| pool))
     }
 
+    /// The file of SQLite, as it was given. `None` for Postgres and for a database in memory.
+    pub fn file(&self) -> Option<&std::path::Path> {
+        let path = self.0.url.as_ref().ok()?.strip_prefix("sqlite:")?;
+        let path = path.strip_prefix("//").unwrap_or(path);
+        (path != ":memory:" && !path.is_empty()).then(|| path.as_ref())
+    }
+
     pub fn is_postgres(&self) -> bool {
         let url = self.0.url.as_deref().unwrap_or_default();
         url.starts_with("postgres")
@@ -229,6 +240,25 @@ impl Db {
             Pool::Sqlite(pool) => pool.migrate(files).await,
             #[cfg(feature = "postgres")]
             Pool::Postgres(pool) => pool.migrate(files).await,
+        }
+    }
+
+    /// Ask something that a person typed, and get at most `most` rows as text. It only reads: the
+    /// database itself refuses to change anything. It is one question, that starts with SELECT, WITH, VALUES or
+    /// EXPLAIN, and it is stopped after `limit`.
+    #[cfg(any(feature = "sqlite", feature = "postgres"))]
+    pub async fn look(&self, sql: &str, most: usize, limit: std::time::Duration) -> Result<Seen> {
+        let sql = look::question(sql);
+        let word = look::first_word(sql);
+        if !["SELECT", "WITH", "VALUES", "EXPLAIN"].contains(&word.as_str()) {
+            let why = "only questions that start with SELECT, WITH, VALUES or EXPLAIN";
+            return Err(DbError::query(why, sql));
+        }
+        match self.pool()? {
+            #[cfg(feature = "sqlite")]
+            Pool::Sqlite(pool) => pool.look(sql, most, limit).await,
+            #[cfg(feature = "postgres")]
+            Pool::Postgres(pool) => pool.look(sql, word == "EXPLAIN", most, limit).await,
         }
     }
 
